@@ -169,7 +169,7 @@ async function main() {
   const covM = html.match(/var US_COV = \[([\d,\s]*)\];/);
   if (covM) oldUsCov = covM[1].split(',').map((v) => Number(v.trim()) || 0);
   const oldIds = oldItems.map((it) => it.id);
-  const oldTs = html.match(/価格は (\d{4}年\d{1,2}月\d{1,2}日 \d{1,2}:\d{2})（日本時間）時点/)?.[1];
+  const oldTs = html.match(/(\d{4}年\d{1,2}月\d{1,2}日 \d{1,2}:\d{2})（日本時間）/)?.[1];
   if (!oldTs) throw new Error('現在のデータ日時が見つかりません');
 
   const { ids, total } = await fetchDealsIds();
