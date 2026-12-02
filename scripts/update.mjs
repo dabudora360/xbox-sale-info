@@ -98,6 +98,18 @@ function pickImage(lp) {
   }
   return null;
 }
+function pickGallery(lp) {
+  const seen = new Set();
+  const out = [];
+  for (const i of lp.Images || []) {
+    if (i.ImagePurpose !== 'Screenshot' || !i.Uri) continue;
+    if (seen.has(i.Uri)) continue;
+    seen.add(i.Uri);
+    out.push(`https:${i.Uri}`);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
 function slugify(en) {
   const s = en.toLowerCase().replace(/[''’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return s || 'x';
@@ -184,6 +196,7 @@ async function main() {
   console.log(`Game Pass収録リスト ${gpSet.size} 件`);
 
   const items = [];
+  const gallery = {};
   let dropped = 0;
   for (const id of ids) {
     const p = ja.get(id);
@@ -209,6 +222,8 @@ async function main() {
     };
     const img = NO_COVER.has(id) ? null : pickImage(lp);
     if (img) item.img = img;
+    const gal = pickGallery(lp);
+    if (gal.length) gallery[id] = gal;
     if (gpSet.has(id)) item.gp = 1;
     if (isStandaloneDlc(lp.ProductTitle, enTitle)) item.dlc = 1;
     items.push(item);
@@ -270,6 +285,7 @@ async function main() {
       };
       const img = NO_COVER.has(id) ? null : pickImage(lp);
       if (img) item.img = img;
+      if (!gallery[id]) { const g2 = pickGallery(lp); if (g2.length) gallery[id] = g2; }
       if (usGp.has(id)) item.gp = 1;
       if (isStandaloneDlc(title, title)) item.dlc = 1;
       const x = extras[id];
@@ -310,6 +326,8 @@ async function main() {
     }
   }
   writeFileSync(join(ROOT, 'price-history.json'), JSON.stringify(hist));
+  writeFileSync(join(ROOT, 'gallery.json'), JSON.stringify(gallery));
+  console.log(`ギャラリー: ${Object.keys(gallery).length} 件`);
   console.log(`価格履歴: 新規 ${histNew} 件 / 価格変更 ${histChanged} 件 / 累計 ${Object.keys(hist).length} 件`);
 
   // PREV_IDS ← 差し替え前の ITEMS のID一覧
