@@ -110,6 +110,12 @@ function pickGallery(lp) {
   }
   return out;
 }
+function pickRating(product) {
+  const ud = product?.MarketProperties?.[0]?.UsageData || [];
+  const all = ud.find((u) => u.AggregateTimeSpan === 'AllTime') || ud[ud.length - 1];
+  if (!all || !Number(all.RatingCount)) return null;
+  return [Math.round(Number(all.AverageRating) * 10) / 10, Number(all.RatingCount)];
+}
 function bundledIds(product) {
   for (const dsa of product?.DisplaySkuAvailabilities || []) {
     const bs = dsa.Sku?.Properties?.BundledSkus;
@@ -232,6 +238,8 @@ async function main() {
     const gal = pickGallery(lp);
     if (gal.length) gallery[id] = gal;
     if (gpSet.has(id)) item.gp = 1;
+    const rt = pickRating(p);
+    if (rt) item.rt = rt;
     if (isStandaloneDlc(lp.ProductTitle, enTitle)) item.dlc = 1;
     items.push(item);
   }
@@ -305,6 +313,8 @@ async function main() {
       if (img) item.img = img;
       if (!gallery[id]) { const g2 = pickGallery(lp); if (g2.length) gallery[id] = g2; }
       if (usGp.has(id)) item.gp = 1;
+      const rt2 = pickRating(p);
+      if (rt2) item.rt = rt2;
       if (isStandaloneDlc(title, title)) item.dlc = 1;
       const x = extras[id];
       if (x) item.x = x;
