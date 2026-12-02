@@ -110,6 +110,13 @@ function pickGallery(lp) {
   }
   return out;
 }
+function bundledIds(product) {
+  for (const dsa of product?.DisplaySkuAvailabilities || []) {
+    const bs = dsa.Sku?.Properties?.BundledSkus;
+    if (Array.isArray(bs) && bs.length) return bs.map((b) => String(b.BigId || '').toUpperCase()).filter(Boolean);
+  }
+  return [];
+}
 function slugify(en) {
   const s = en.toLowerCase().replace(/[''’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return s || 'x';
@@ -250,6 +257,17 @@ async function main() {
   console.log(`過去最安データ付与 ${dekuCount} 件`);
   console.log(`Game Pass付与 ${items.filter((it) => it.gp).length} 件 / DLC単品推定 ${items.filter((it) => it.dlc).length} 件`);
 
+  // ---- バンドル逆引き（このゲームが含まれるセール中のバンドル） ----
+  const bundles = {};
+  const jpIdSet = new Set(items.map((it) => it.id));
+  for (const it of items) {
+    for (const cid of bundledIds(ja.get(it.id))) {
+      if (cid === it.id || !jpIdSet.has(cid)) continue;
+      const arr = (bundles[cid] ||= []);
+      if (!arr.includes(it.id)) arr.push(it.id);
+    }
+  }
+
   // ---- USストア分（en-us のセール一覧 → market=US で価格取得。失敗したら前回分を維持） ----
   let usItems = null;
   let usCov = null;
@@ -293,6 +311,15 @@ async function main() {
       built.push(item);
     }
     console.log(`US: 掲載 ${built.length} 件 / 除外 ${usDropped} 件`);
+    const usIdSet = new Set(built.map((x) => x.id));
+    for (const bit of built) {
+      for (const cid of bundledIds(usCat.get(bit.id))) {
+        if (cid === bit.id) continue;
+        if (!usIdSet.has(cid) && !jpIdSet.has(cid)) continue;
+        const arr = (bundles[cid] ||= []);
+        if (!arr.includes(bit.id)) arr.push(bit.id);
+      }
+    }
     if (built.length >= 100) { usItems = built; usCov = [us.total, usDropped, built.length]; }
     else console.log('US: 掲載件数が異常に少ないため前回分を維持します');
   } catch (e) {
@@ -327,6 +354,8 @@ async function main() {
   }
   writeFileSync(join(ROOT, 'price-history.json'), JSON.stringify(hist));
   writeFileSync(join(ROOT, 'gallery.json'), JSON.stringify(gallery));
+  writeFileSync(join(ROOT, 'bundles.json'), JSON.stringify(bundles));
+  console.log(`バンドル逆引き: ${Object.keys(bundles).length} 件`);
   console.log(`ギャラリー: ${Object.keys(gallery).length} 件`);
   console.log(`価格履歴: 新規 ${histNew} 件 / 価格変更 ${histChanged} 件 / 累計 ${Object.keys(hist).length} 件`);
 
