@@ -77,11 +77,15 @@ async function fetchDealsIds(baseUrl = DEALS_URL) {
 }
 
 // ---- DisplayCatalog で商品情報を補完 ----
+function isGpDeal(av) {
+  return (av.Properties?.MerchandisingTags || []).includes('LegacyDiscountGold');
+}
 function pickPriceAndDates(product, currency = 'JPY') {
   let best = null;
   for (const dsa of product.DisplaySkuAvailabilities || []) {
     if (dsa.Sku?.SkuType !== 'full') continue;
     for (const av of dsa.Availabilities || []) {
+      if (isGpDeal(av)) continue;
       const price = av.Price || av.OrderManagementData?.Price;
       if (!price || price.CurrencyCode !== currency || !(price.MSRP > 0)) continue;
       if (!(av.Actions || []).includes('Purchase')) continue;
@@ -89,6 +93,28 @@ function pickPriceAndDates(product, currency = 'JPY') {
     }
   }
   return best;
+}
+function pickGpPrice(product, currency = 'JPY') {
+  let best = null;
+  for (const dsa of product.DisplaySkuAvailabilities || []) {
+    if (dsa.Sku?.SkuType !== 'full') continue;
+    for (const av of dsa.Availabilities || []) {
+      if (!isGpDeal(av)) continue;
+      const price = av.Price || av.OrderManagementData?.Price;
+      if (!price || price.CurrencyCode !== currency || !(price.MSRP > 0)) continue;
+      if (!(av.Actions || []).includes('Purchase')) continue;
+      if (!best || price.ListPrice < best.price.ListPrice) best = { price, cond: av.Conditions || {} };
+    }
+  }
+  return best;
+}
+const GP_BIGIDS_URL = 'https://www.xbox.com/ja-JP/xbox-game-pass/deals/JS/deals-bigids.js';
+async function fetchGpDealIds() {
+  const res = await fetchRetry(GP_BIGIDS_URL, { headers: UA });
+  const js = await res.text();
+  const m = js.match(/fullGameArray\s*=\s*\[([^\]]*)\]/);
+  if (!m) throw new Error('GPセールID一覧の形式が変わっています');
+  return [...m[1].matchAll(/"([0-9A-Z]{12})"/g)].map((x) => x[1]);
 }
 function pickImage(lp) {
   const imgs = lp.Images || [];
@@ -190,6 +216,8 @@ async function main() {
   const oldItems = JSON.parse(itemsSpan.text);
   let oldUsItems = [];
   try { oldUsItems = JSON.parse(extractArray(html, 'var ITEMS_US =').text); } catch { oldUsItems = []; }
+  let oldGpItems = [];
+  try { oldGpItems = JSON.parse(extractArray(html, 'var ITEMS_GP =').text); } catch { oldGpItems = []; }
   let oldUsCov = [0, 0, 0];
   const covM = html.match(/var US_COV = \[([\d,\s]*)\];/);
   if (covM) oldUsCov = covM[1].split(',').map((v) => Number(v.trim()) || 0);
@@ -336,6 +364,62 @@ async function main() {
     console.log(`USストア取得に失敗（前回分を維持）: ${e.message}`);
   }
 
+  // ---- Deal With Game Pass（xbox.com のGPセール第1セクションのみ） ----
+  let gpItems = null;
+  try {
+    const gpIds = await fetchGpDealIds();
+    const gpJa = await fetchCatalog(gpIds, 'ja-JP');
+    const gpEn = await fetchCatalog(gpIds, 'en-US');
+    const builtGp = [];
+    for (const id of gpIds) {
+      const gp = gpJa.get(id);
+      const lp = gp?.LocalizedProperties?.[0];
+      const picked = gp ? pickGpPrice(gp) : null;
+      if (!gp || !lp || !picked) continue;
+      const price = picked.price.ListPrice;
+      const msrp = picked.price.MSRP;
+      const pct = Math.round((1 - price / msrp) * 100);
+      if (pct <= 0) continue;
+      const enTitle = gpEn.get(id)?.LocalizedProperties?.[0]?.ProductTitle || lp.ProductTitle;
+      const item = {
+        id,
+        t: lp.ProductTitle,
+        en: enTitle,
+        pub: lp.PublisherName || '',
+        p: price,
+        m: msrp,
+        pct,
+        end: picked.cond.EndDate,
+        url: `https://www.xbox.com/ja-JP/games/store/${slugify(enTitle)}/${id}`,
+        start: picked.cond.StartDate,
+      };
+      const img = NO_COVER.has(id) ? null : pickImage(lp);
+      if (img) item.img = img;
+      const gal = pickGallery(lp);
+      if (gal.length && !gallery[id]) gallery[id] = gal;
+      const rt = pickRating(gp);
+      if (rt) item.rt = rt;
+      if (gpSet.has(id)) item.gp = 1;
+      if (isStandaloneDlc(lp.ProductTitle, enTitle)) item.dlc = 1;
+      const x = extras[id];
+      if (x) item.x = x;
+      builtGp.push(item);
+    }
+    const gpIdSet = new Set(builtGp.map((x) => x.id));
+    for (const bit of builtGp) {
+      for (const cid of bundledIds(gpJa.get(bit.id))) {
+        if (cid === bit.id) continue;
+        if (!jpIdSet.has(cid) && !gpIdSet.has(cid)) continue;
+        const arr = (bundles[cid] ||= []);
+        if (!arr.includes(bit.id)) arr.push(bit.id);
+      }
+    }
+    if (builtGp.length >= 1) gpItems = builtGp;
+    console.log(`GPセール: 対象 ${gpIds.length} 件 / 掲載 ${builtGp.length} 件`);
+  } catch (e) {
+    console.log(`GPセール取得に失敗（前回分を維持）: ${e.message}`);
+  }
+
   const prevSet = new Set(oldIds);
   const newCount = items.filter((it) => !prevSet.has(it.id)).length;
   console.log(`新着 ${newCount} 件`);
@@ -379,6 +463,10 @@ async function main() {
   const spanUs = extractArray(html, 'var ITEMS_US =');
   html = html.slice(0, spanUs.open) + JSON.stringify(usItems ?? oldUsItems) + html.slice(spanUs.close + 1);
   html = html.replace(/var US_COV = \[[\d,\s]*\];/, () => 'var US_COV = [' + (usCov ?? oldUsCov).join(', ') + '];');
+  try {
+    const spanGp = extractArray(html, 'var ITEMS_GP =');
+    html = html.slice(0, spanGp.open) + JSON.stringify(gpItems ?? oldGpItems) + html.slice(spanGp.close + 1);
+  } catch { console.log('ITEMS_GP の埋め込み先がありません'); }
 
   // 新着メモの「前回リスト」表記 ← いま差し替えた版の日時と件数（タイムスタンプ一括置換より先に退避）
   html = html.replace(/(<span id="prevTs">)[^<]*(<\/span>)/, `$1@@OLDTS@@$2`);
