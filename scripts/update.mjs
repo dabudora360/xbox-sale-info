@@ -1,5 +1,5 @@
 // Xboxセール情報 自動更新スクリプト（依存ライブラリなし / Node 18+）
-// 1. Microsoft Store のセール一覧ページ＋xbox.com セールチャンネルから対象商品IDを取得（和集合）
+// 1. Microsoft Store のセール一覧ページ＋xbox.com セールチャンネル＋ゲームごとのアドオンから対象商品IDを取得（和集合）
 // 2. DisplayCatalog API で価格・定価・開始/終了日時・日英タイトル・表紙を補完
 // 3. index.html の ITEMS / PREV_IDS / 日時・件数・出典表記を差し替える
 // 4. 価格履歴（price-history.json）に今日の価格を記録し、グラフ用データを index.html へ埋め込む
@@ -292,6 +292,68 @@ async function fetchCatalog(ids, lang, market = 'JP') {
   return map;
 }
 
+// ---- ソース追加: ゲームごとのアドオン（ProductAddOns_<商品ID>） ----
+// 親ゲームごとに xbox.com の「このゲームのアドオン」コレクションを引き、
+// アドオンの商品IDを和集合で集める。DLCセールは本体のセール一覧に載らない
+// ことが多いための発見専用ソースで、価格・割引の判定は DisplayCatalog 側で行う。
+async function fetchAddonIds(parentIds) {
+  const found = new Set();
+  let idx = 0, done = 0;
+  const worker = async () => {
+    while (idx < parentIds.length) {
+      const pid = parentIds[idx++];
+      const key = `PRODUCTADDONS_${pid}`;
+      let ct = null;
+      for (let page = 0; page < 20; page++) {
+        let ch = null;
+        for (let t = 0; t < 3 && !ch; t++) {
+          try {
+            const res = await fetchRetry(`${CHANNEL_URL}?locale=ja-JP`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'X-MS-API-Version': '1.1',
+                'MS-CV': 'q8vT2kLm9xR4sN6p.0',
+                'x-xbl-client-name': 'xbox.com',
+                'x-xbl-client-type': 'web',
+                'X-XBL-Contract-Version': '3',
+                'x-xbl-market': 'JP',
+                Origin: 'https://www.xbox.com',
+                Referer: 'https://www.xbox.com/ja-JP/games',
+                'User-Agent': UA['User-Agent'],
+              },
+              body: JSON.stringify({
+                ChannelId: `ProductAddOns_${pid}`,
+                Filters: null,
+                ReturnFilters: false,
+                ChannelKeyToBeUsedInResponse: key,
+                EncodedCT: ct,
+              }),
+            });
+            const data = await res.json();
+            ch = data?.channels?.[key] || null;
+          } catch { /* 応答が欠ける場合は再試行する */ }
+          if (!ch) await sleep(500 * (t + 1));
+        }
+        if (!ch) break;
+        for (const p of ch.products || []) {
+          const id = String(p.productId || '').toUpperCase();
+          if (id) found.add(id);
+        }
+        ct = ch.encodedCT || null;
+        if (!ct) break;
+        let dec;
+        try { dec = JSON.parse(Buffer.from(ct, 'base64').toString('utf8')); } catch { break; }
+        if (!dec.HasMore) break;
+      }
+      if (++done % 1000 === 0) console.log(`DLC発見中: 親 ${done}/${parentIds.length} 件 / アドオン ${found.size} 件`);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  return found;
+}
+
 // ---- Game Pass 収録タイトル（公式カタログのリスト群） ----
 const GP_SIGLS = [
   'f6f1f99f-9b49-4ccd-b3bf-4d9767a77f5e', // コンソール全タイトル
@@ -365,12 +427,36 @@ async function main() {
   }
   if (ids.length < 10) throw new Error('商品IDをほとんど取得できませんでした。中断します');
 
-  const [ja, en] = [await fetchCatalog(ids, 'ja-JP'), await fetchCatalog(ids, 'en-US')];
   // 実績データ（ta-extras.json があればマージする）
   let extras = {};
   try { extras = JSON.parse(readFileSync(join(ROOT, 'ta-extras.json'), 'utf8')); } catch { extras = {}; }
   const gpSet = await fetchGamePassIds();
   console.log(`Game Pass収録リスト ${gpSet.size} 件`);
+
+  // ---- DLC発見: 親ゲーム（セール発見分＋Game Pass収録＋過去掲載分）のアドオンを和集合に追加 ----
+  // 失敗してもゲームのみで継続する。addonSet は「アドオン由来」の権威フラグとして使う。
+  const addonSet = new Set();
+  if (!process.env.ADDON_SKIP) {
+    try {
+      const parentSet = new Set(ids);
+      for (const g of gpSet) parentSet.add(g);
+      for (const k of Object.keys(extras)) parentSet.add(k.toUpperCase());
+      let parentIds = [...parentSet];
+      if (process.env.ADDON_PARENTS_LIMIT) parentIds = parentIds.slice(0, Number(process.env.ADDON_PARENTS_LIMIT));
+      const addonIds = await fetchAddonIds(parentIds);
+      const idSet = new Set(ids);
+      let addedAddon = 0;
+      for (const a of addonIds) {
+        addonSet.add(a);
+        if (!idSet.has(a)) { idSet.add(a); ids.push(a); addedAddon++; }
+      }
+      console.log(`DLC発見: 親 ${parentIds.length} 件 / アドオン ${addonIds.size} 件 / ID新規追加 ${addedAddon} 件`);
+    } catch (e) {
+      console.log(`DLC発見に失敗（ゲームのみで継続）: ${e.message}`);
+    }
+  }
+
+  const [ja, en] = [await fetchCatalog(ids, 'ja-JP'), await fetchCatalog(ids, 'en-US')];
 
   const items = [];
   const gallery = {};
@@ -404,7 +490,7 @@ async function main() {
     if (gpSet.has(id)) item.gp = 1;
     const rt = pickRating(p);
     if (rt) item.rt = rt;
-    if (isStandaloneDlc(lp.ProductTitle, enTitle)) item.dlc = 1;
+    if (addonSet.has(id) || isStandaloneDlc(lp.ProductTitle, enTitle)) item.dlc = 1;
     if (pickPcOnly(p, lp.ProductTitle, enTitle)) item.pc = 1;
     items.push(item);
   }
