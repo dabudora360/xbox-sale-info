@@ -1,5 +1,5 @@
 // Xboxセール情報 自動更新スクリプト（依存ライブラリなし / Node 18+）
-// 1. Microsoft Store のセール一覧ページから対象商品IDを全件取得
+// 1. Microsoft Store のセール一覧ページ＋xbox.com セールチャンネルから対象商品IDを取得（和集合）
 // 2. DisplayCatalog API で価格・定価・開始/終了日時・日英タイトル・表紙を補完
 // 3. index.html の ITEMS / PREV_IDS / 日時・件数・出典表記を差し替える
 // 4. 価格履歴（price-history.json）に今日の価格を記録し、グラフ用データを index.html へ埋め込む
@@ -108,6 +108,76 @@ function pickGpPrice(product, currency = 'JPY') {
   }
   return best;
 }
+// ---- ソース追加: xbox.com セールチャンネル（DynamicChannel.gamedeals） ----
+// emerald FD の browse を EncodedCT でページングして全IDを取る。MSストアの
+// セール一覧に載らない DLC / PC版などが含まれるため、呼び出し側で和集合にする。
+const CHANNEL_URL = 'https://emerald.xboxservices.com/xboxcomfd/browse';
+async function fetchChannelPage(locale, market, ct) {
+  // 応答に channels が欠けることがあるため、パースまで含めて再試行する
+  let last;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const res = await fetchRetry(`${CHANNEL_URL}?locale=${locale}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-MS-API-Version': '1.1',
+          'MS-CV': 'q8vT2kLm9xR4sN6p.0',
+          'x-xbl-client-name': 'xbox.com',
+          'x-xbl-client-type': 'web',
+          'X-XBL-Contract-Version': '3',
+          'x-xbl-market': market,
+          Origin: 'https://www.xbox.com',
+          Referer: `https://www.xbox.com/${locale}/games/browse/DynamicChannel.gamedeals`,
+          'User-Agent': UA['User-Agent'],
+        },
+        body: JSON.stringify({
+          ChannelId: 'DynamicChannel.gamedeals',
+          Filters: null,
+          ReturnFilters: false,
+          ChannelKeyToBeUsedInResponse: 'DYNAMICCHANNEL.GAMEDEALS',
+          EncodedCT: ct,
+        }),
+      });
+      const data = await res.json();
+      // キーは "DYNAMICCHANNEL.GAMEDEALS" というドット込みの1つの文字列
+      const ch = data?.channels?.['DYNAMICCHANNEL.GAMEDEALS'];
+      if (ch) return ch;
+      last = new Error('チャンネル応答に channels がありません');
+    } catch (e) { last = e; }
+    await sleep(1000 * (i + 1));
+  }
+  throw last;
+}
+async function fetchChannelIds(locale = 'ja-JP', market = 'JP') {
+  const ids = [];
+  const seen = new Set();
+  let ct = null;
+  for (let page = 0; page < 200; page++) {
+    const ch = await fetchChannelPage(locale, market, ct);
+    for (const p of ch.products || []) {
+      const id = String(p.productId || '').toUpperCase();
+      if (id && !seen.has(id)) { seen.add(id); ids.push(id); }
+    }
+    ct = ch.encodedCT || null;
+    if (!ct) break;
+    let hasMore = false;
+    try { hasMore = !!JSON.parse(Buffer.from(ct, 'base64').toString('utf8')).HasMore; } catch { hasMore = false; }
+    if (!hasMore) break;
+    await sleep(300);
+  }
+  return ids;
+}
+function unionIds(base, extra) {
+  const seen = new Set(base);
+  let added = 0;
+  for (const id of extra) {
+    if (!seen.has(id)) { seen.add(id); base.push(id); added++; }
+  }
+  return added;
+}
+
 const GP_BIGIDS_URL = 'https://www.xbox.com/ja-JP/xbox-game-pass/deals/JS/deals-bigids.js';
 async function fetchGpDealIds() {
   const res = await fetchRetry(GP_BIGIDS_URL, { headers: UA });
@@ -227,6 +297,13 @@ async function main() {
 
   const { ids, total } = await fetchDealsIds();
   console.log(`ソース: Microsoft Store セール一覧 / 対象 ${total} 件 / ID取得 ${ids.length} 件`);
+  try {
+    const chan = await fetchChannelIds('ja-JP', 'JP');
+    const added = unionIds(ids, chan);
+    console.log(`ソース追加: xbox.com セールチャンネル(JP) ${chan.length} 件 / 新規追加 ${added} 件`);
+  } catch (e) {
+    console.log(`セールチャンネル(JP)取得失敗（MS一覧のみで継続）: ${e.message}`);
+  }
   if (ids.length < 10) throw new Error('商品IDをほとんど取得できませんでした。中断します');
 
   const [ja, en] = [await fetchCatalog(ids, 'ja-JP'), await fetchCatalog(ids, 'en-US')];
@@ -310,6 +387,13 @@ async function main() {
   try {
     const us = await fetchDealsIds(DEALS_URL_US);
     console.log(`US: 対象 ${us.total} 件 / ID取得 ${us.ids.length} 件`);
+    try {
+      const chanUs = await fetchChannelIds('en-US', 'US');
+      const addedUs = unionIds(us.ids, chanUs);
+      console.log(`US: セールチャンネル ${chanUs.length} 件 / 新規追加 ${addedUs} 件`);
+    } catch (e) {
+      console.log(`US: セールチャンネル取得失敗（MS一覧のみで継続）: ${e.message}`);
+    }
     const usCat = await fetchCatalog(us.ids, 'en-US', 'US');
     const usGp = await fetchGamePassIds('US', 'en-us');
     console.log(`US: Game Pass収録リスト ${usGp.size} 件`);
