@@ -127,6 +127,44 @@ function pickPcOnly(product, jaTitle, enTitle) {
   return /windows|\(pc\)|pc版/i.test(jaTitle || '') || /windows pc|\(pc\)/i.test(enTitle || '');
 }
 
+// xbox.com の商品データ（emerald）から「一緒にプレイする」欄 = availableOn を一括取得する。
+// Ubisoft の PC版エディション SKU など、DisplayCatalog のプラットフォーム情報では
+// Xbox 側の痕跡が残ってしまう商品を、ストア表示どおりの対応機種で判定するための補助材料。
+// 取得に失敗した分は判定材料なしとして扱い、従来ルールのみで継続する。
+async function fetchAvailableOnMap(ids) {
+  const map = new Map();
+  for (let k = 0; k < ids.length; k += 25) {
+    try {
+      const res = await fetchRetry('https://emerald.xboxservices.com/xboxcomfd/products?locale=ja-JP', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-MS-API-Version': '1.0',
+          'MS-CV': 'q8vT2kLm9xR4sN6p.0',
+          'x-xbl-client-name': 'xbox.com',
+          'x-xbl-client-type': 'web',
+          'X-XBL-Contract-Version': '3',
+          'x-xbl-market': 'JP',
+          Origin: 'https://www.xbox.com',
+          Referer: 'https://www.xbox.com/ja-JP/games',
+          'User-Agent': UA['User-Agent'],
+        },
+        body: JSON.stringify({ productIds: ids.slice(k, k + 25) }),
+      });
+      const data = await res.json();
+      for (const s of data?.productSummaries || []) {
+        if (s.productId && Array.isArray(s.availableOn)) map.set(String(s.productId).toUpperCase(), s.availableOn);
+      }
+    } catch { /* このバッチは材料なしで継続 */ }
+  }
+  return map;
+}
+// availableOn が PC のみ（Xbox 本体が無い）なら PC専用。XCloud / Handheld は本体扱いしない。
+function availableOnPcOnly(a) {
+  return Array.isArray(a) && a.includes('PC') && !a.includes('XboxOne') && !a.includes('XboxSeriesX');
+}
+
 // ---- ソース追加: xbox.com セールチャンネル（DynamicChannel.gamedeals） ----
 // emerald FD の browse を EncodedCT でページングして全IDを取る。MSストアの
 // セール一覧に載らない DLC / PC版などが含まれるため、呼び出し側で和集合にする。
@@ -372,6 +410,18 @@ async function main() {
   }
   console.log(`掲載 ${items.length} 件 / 除外 ${dropped} 件`);
   if (items.length < 100) throw new Error('掲載件数が異常に少ないため中断します（ページを守るための安全装置）');
+
+  // 「一緒にプレイする」(availableOn) が PC のみの商品も PC専用へ寄せる（従来ルールとの和集合）
+  try {
+    const availMap = await fetchAvailableOnMap(items.map((it) => it.id));
+    let moved = 0;
+    for (const it of items) {
+      if (!it.pc && availableOnPcOnly(availMap.get(it.id.toUpperCase()))) { it.pc = 1; moved++; }
+    }
+    console.log(`availableOn 取得 ${availMap.size} 件 / PC専用へ追加移動 ${moved} 件`);
+  } catch (e) {
+    console.log(`availableOn 取得失敗（従来ルールのみで継続）: ${e.message}`);
+  }
 
   // 実績データを各アイテムへ付与
   let taCount = 0;
