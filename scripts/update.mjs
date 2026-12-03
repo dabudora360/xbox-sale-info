@@ -108,6 +108,25 @@ function pickGpPrice(product, currency = 'JPY') {
   }
   return best;
 }
+// PC専用（Windowsのみで遊べる）商品かどうかをカタログのプラットフォーム情報で判定する。
+// 優先順位: SKUパッケージの PlatformDependencies → 機能属性の ApplicablePlatforms → タイトル表記。
+// Xbox 側の痕跡があれば PC専用ではない（Play Anywhere 等）。判定材料が無いものは本体側に残す。
+function pickPcOnly(product, jaTitle, enTitle) {
+  const pkg = new Set();
+  for (const dsa of product.DisplaySkuAvailabilities || []) {
+    for (const pk of dsa?.Sku?.Properties?.Packages || []) {
+      for (const dep of pk.PlatformDependencies || []) pkg.add(dep.PlatformName);
+    }
+  }
+  if (pkg.size) return pkg.has('Windows.Desktop') && !pkg.has('Windows.Xbox');
+  const attr = new Set();
+  for (const a of product.Properties?.Attributes || []) {
+    for (const v of a.ApplicablePlatforms || []) attr.add(v);
+  }
+  if (attr.size) return attr.has('Desktop') && !attr.has('Xbox');
+  return /windows|\(pc\)|pc版/i.test(jaTitle || '') || /windows pc|\(pc\)/i.test(enTitle || '');
+}
+
 // ---- ソース追加: xbox.com セールチャンネル（DynamicChannel.gamedeals） ----
 // emerald FD の browse を EncodedCT でページングして全IDを取る。MSストアの
 // セール一覧に載らない DLC / PC版などが含まれるため、呼び出し側で和集合にする。
@@ -288,6 +307,8 @@ async function main() {
   try { oldUsItems = JSON.parse(extractArray(html, 'var ITEMS_US =').text); } catch { oldUsItems = []; }
   let oldGpItems = [];
   try { oldGpItems = JSON.parse(extractArray(html, 'var ITEMS_GP =').text); } catch { oldGpItems = []; }
+  let oldPcItems = [];
+  try { oldPcItems = JSON.parse(extractArray(html, 'var ITEMS_PC =').text); } catch { oldPcItems = []; }
   let oldUsCov = [0, 0, 0];
   const covM = html.match(/var US_COV = \[([\d,\s]*)\];/);
   if (covM) oldUsCov = covM[1].split(',').map((v) => Number(v.trim()) || 0);
@@ -346,6 +367,7 @@ async function main() {
     const rt = pickRating(p);
     if (rt) item.rt = rt;
     if (isStandaloneDlc(lp.ProductTitle, enTitle)) item.dlc = 1;
+    if (pickPcOnly(p, lp.ProductTitle, enTitle)) item.pc = 1;
     items.push(item);
   }
   console.log(`掲載 ${items.length} 件 / 除外 ${dropped} 件`);
@@ -537,12 +559,24 @@ async function main() {
   console.log(`ギャラリー: ${Object.keys(gallery).length} 件`);
   console.log(`価格履歴: 新規 ${histNew} 件 / 価格変更 ${histChanged} 件 / 累計 ${Object.keys(hist).length} 件`);
 
+  // PC専用タイトルは ITEMS_PC へ分離する（価格履歴・新着判定は分離前の全件で行う）。
+  // 判定が異常に少ない回は分離せず、前回の ITEMS_PC を維持する（安全装置）。
+  let pcItems = items.filter((it) => it.pc);
+  let jpItems = items.filter((it) => !it.pc);
+  if (pcItems.length < 10) {
+    console.log(`PC専用判定が ${pcItems.length} 件と少ないため分離しません`);
+    pcItems = oldPcItems;
+    jpItems = items;
+  } else {
+    console.log(`PC専用分離: ${pcItems.length} 件`);
+  }
+
   // PREV_IDS ← 差し替え前の ITEMS のID一覧
   const prevSpan = extractArray(html, 'var PREV_IDS =');
   html = html.slice(0, prevSpan.open) + JSON.stringify(oldIds) + html.slice(prevSpan.close + 1);
   // ITEMS 差し替え（PREV 差し替えで位置がずれるため再取得）
   const span2 = extractArray(html, 'var ITEMS =');
-  html = html.slice(0, span2.open) + JSON.stringify(items) + html.slice(span2.close + 1);
+  html = html.slice(0, span2.open) + JSON.stringify(jpItems) + html.slice(span2.close + 1);
   // ITEMS_US 差し替え（取得できなかった回は前回分をそのまま埋め戻す）
   const spanUs = extractArray(html, 'var ITEMS_US =');
   html = html.slice(0, spanUs.open) + JSON.stringify(usItems ?? oldUsItems) + html.slice(spanUs.close + 1);
@@ -551,6 +585,10 @@ async function main() {
     const spanGp = extractArray(html, 'var ITEMS_GP =');
     html = html.slice(0, spanGp.open) + JSON.stringify(gpItems ?? oldGpItems) + html.slice(spanGp.close + 1);
   } catch { console.log('ITEMS_GP の埋め込み先がありません'); }
+  try {
+    const spanPc = extractArray(html, 'var ITEMS_PC =');
+    html = html.slice(0, spanPc.open) + JSON.stringify(pcItems) + html.slice(spanPc.close + 1);
+  } catch { console.log('ITEMS_PC の埋め込み先がありません'); }
 
   // 新着メモの「前回リスト」表記 ← いま差し替えた版の日時と件数（タイムスタンプ一括置換より先に退避）
   html = html.replace(/(<span id="prevTs">)[^<]*(<\/span>)/, `$1@@OLDTS@@$2`);
@@ -566,7 +604,7 @@ async function main() {
   setSpan('srcRef', 'Microsoft Store 公式セールページ');
   setSpan('covTotal', fmtNum(total));
   setSpan('covDropped', fmtNum(dropped));
-  setSpan('covKept', fmtNum(items.length));
+  setSpan('covKept', fmtNum(jpItems.length));
   setSpan('taCov', fmtNum(taCount));
   html = html.replace(/<a id="srcLink" href="[^"]*"([^>]*)>[^<]*<\/a>/,
     `<a id="srcLink" href="${DEALS_URL}"$1>Microsoft Store 公式セールページ</a>`);
@@ -578,7 +616,7 @@ async function main() {
   html = html.replace(/var SNAP_DATE = "[^"]*";/, () => `var SNAP_DATE = "${today}";`);
 
   writeFileSync(INDEX, html);
-  console.log(`更新完了: ${newTs} 時点 / 掲載 ${items.length} 件 / 新着 ${newCount} 件`);
+  console.log(`更新完了: ${newTs} 時点 / 掲載 ${jpItems.length} 件（PC ${pcItems.length} 件） / 新着 ${newCount} 件`);
 }
 
 main().catch((e) => { console.error('更新失敗:', e); process.exit(1); });
