@@ -298,6 +298,7 @@ async function fetchCatalog(ids, lang, market = 'JP') {
 // ことが多いための発見専用ソースで、価格・割引の判定は DisplayCatalog 側で行う。
 async function fetchAddonIds(parentIds, locale = 'ja-JP', market = 'JP') {
   const found = new Set();
+  const parentsWithAddons = new Set();
   let idx = 0, done = 0;
   const worker = async () => {
     while (idx < parentIds.length) {
@@ -341,6 +342,7 @@ async function fetchAddonIds(parentIds, locale = 'ja-JP', market = 'JP') {
           const id = String(p.productId || '').toUpperCase();
           if (id) found.add(id);
         }
+        if ((ch.products || []).length > 0) parentsWithAddons.add(pid);
         ct = ch.encodedCT || null;
         if (!ct) break;
         let dec;
@@ -351,7 +353,7 @@ async function fetchAddonIds(parentIds, locale = 'ja-JP', market = 'JP') {
     }
   };
   await Promise.all([worker(), worker(), worker()]);
-  return found;
+  return { found, parentsWithAddons };
 }
 
 // ---- Game Pass 収録タイトル（公式カタログのリスト群） ----
@@ -371,6 +373,52 @@ async function fetchGamePassIds(market = 'JP', langTag = 'ja-jp') {
       const j = await res.json();
       for (const x of j || []) if (x && x.id) set.add(String(x.id).toUpperCase());
     } catch (e) { console.log(`Game Passリスト取得に失敗 (${id}): ${e.message}`); }
+  }
+  return set;
+}
+
+// ---- XBOX Game Pass チェック用：プラン別 sigl（xbox.com の xgpcatPopulate-2025.js の guidAmpt から取得） ----
+// v2 応答は先頭が sigl メタ情報で、[1] 以降が {id} の配列。件数は 2026-12-06 に検証：
+// Ultimate 97c6c862… 841件 = コンソール＋PC の和集合、Premium 09a72c0d… 522件、Essential 34031711… 97件。
+// Essential ⊂ Premium ⊂ Ultimate（検証済み）。EA Play / Ubisoft+ は Ultimate に含まれる。
+const GP_PLAN_SIGLS = {
+  ult: ['97c6c862-d28a-4907-a3d5-c401f2296a53'],
+  prem: ['09a72c0d-c466-426a-9580-b78955d8173a'],
+  ess: ['34031711-5a70-4196-bab7-45757dc2294e'],
+  pcgp: ['609d944c-d395-4c0a-9ea4-e9f39b52c1ad'],
+  ea: ['b8900d09-a491-44cc-916e-32b5acae621b', '1d33fbb9-b895-4732-a8ca-a55c8b99fa2c'],
+  ubi: ['aed03b50-b954-4ee4-a426-fe1686b64f85', '7def2ea6-d4d8-405b-83cf-4e7229a7bf93'],
+};
+// まもなく終了（公式「まもなく終了」リスト。sigl 応答に日付は無いため日付なしで表示）
+const GP_LEAVING_SIGLS = ['393f05bf-e596-4ef6-9487-6d4fa0eab987', 'cc7fc951-d00f-410e-9e02-5e4628e04163'];
+// 近日追加（公式 coming soon リスト。追加予定日は sigl 応答に無く、発売日が未来のものだけその日付を表示）
+const GP_COMING_SIGLS = ['095bda36-f5cd-43f2-9ee1-0a72f371fb96', '4165f752-d702-49c8-886b-fb57936f6bae', 'f7534504-9c98-45aa-b8e9-95670783bc03'];
+
+async function fetchSiglIds(id, market = 'JP', langTag = 'ja-jp') {
+  const set = new Set();
+  const res = await fetchRetry(`https://catalog.gamepass.com/sigls/v2?id=${id}&language=${langTag}&market=${market}`, { headers: UA });
+  const j = await res.json();
+  for (const x of j || []) if (x && x.id) set.add(String(x.id).toUpperCase());
+  return set;
+}
+async function fetchGamePassPlans(market = 'JP', langTag = 'ja-jp') {
+  const plans = {};
+  for (const [key, ids] of Object.entries(GP_PLAN_SIGLS)) {
+    const set = new Set();
+    for (const id of ids) {
+      try { for (const x of await fetchSiglIds(id, market, langTag)) set.add(x); }
+      catch (e) { console.log(`Game Passプラン取得に失敗 (${key}/${id}): ${e.message}`); }
+    }
+    plans[key] = set;
+    console.log(`Game Passプラン ${key}: ${set.size} 件`);
+  }
+  return plans;
+}
+async function fetchSiglUnion(ids, market = 'JP', langTag = 'ja-jp') {
+  const set = new Set();
+  for (const id of ids) {
+    try { for (const x of await fetchSiglIds(id, market, langTag)) set.add(x); }
+    catch (e) { console.log(`sigl取得に失敗 (${id}): ${e.message}`); }
   }
   return set;
 }
@@ -409,6 +457,10 @@ async function main() {
   try { oldGpItems = JSON.parse(extractArray(html, 'var ITEMS_GP =').text); } catch { oldGpItems = []; }
   let oldPcItems = [];
   try { oldPcItems = JSON.parse(extractArray(html, 'var ITEMS_PC =').text); } catch { oldPcItems = []; }
+  let oldGpCatItems = [];
+  try { oldGpCatItems = JSON.parse(extractArray(html, 'var ITEMS_GPCAT =').text); } catch { oldGpCatItems = []; }
+  let oldGpSoon = [];
+  try { oldGpSoon = JSON.parse(extractArray(html, 'var GP_SOON =').text); } catch { oldGpSoon = []; }
   let oldUsCov = [0, 0, 0];
   const covM = html.match(/var US_COV = \[([\d,\s]*)\];/);
   if (covM) oldUsCov = covM[1].split(',').map((v) => Number(v.trim()) || 0);
@@ -428,12 +480,17 @@ async function main() {
   // Beyond Black Friday セール本体のチャンネルも和集合にする（2026-12-06 漏れチェックで追加）。
   // DLCセールの対象は親ゲーム経由のアドオン発見だけでは親セット漏れが起きるため、
   // セール公式チャンネルの掲載IDを直接発見ソースに加える。終了後は割引判定で自然に落ちる。
-  try {
-    const bbf = await fetchChannelIds('ja-JP', 'JP', 'BEYOND-BLACK-FRIDAY', 'BEYOND-BLACK-FRIDAY');
-    const addedBbf = unionIds(ids, bbf);
-    console.log(`ソース追加: Beyond Black Friday チャンネル(JP) ${bbf.length} 件 / 新規追加 ${addedBbf} 件`);
-  } catch (e) {
-    console.log(`Beyond Black Friday チャンネル(JP)取得失敗（他のソースで継続）: ${e.message}`);
+  // ユーザー指示：セール期間＋1日（2026-12-18 JST まで）のみ見る。期限を過ぎたら取得しない。
+  if (jstDateOf(new Date()) <= '2026-12-18') {
+    try {
+      const bbf = await fetchChannelIds('ja-JP', 'JP', 'BEYOND-BLACK-FRIDAY', 'BEYOND-BLACK-FRIDAY');
+      const addedBbf = unionIds(ids, bbf);
+      console.log(`ソース追加: Beyond Black Friday チャンネル(JP) ${bbf.length} 件 / 新規追加 ${addedBbf} 件`);
+    } catch (e) {
+      console.log(`Beyond Black Friday チャンネル(JP)取得失敗（他のソースで継続）: ${e.message}`);
+    }
+  } else {
+    console.log('Beyond Black Friday チャンネル(JP)は期限切れのため取得しません');
   }
   if (ids.length < 10) throw new Error('商品IDをほとんど取得できませんでした。中断します');
 
@@ -446,6 +503,7 @@ async function main() {
   // ---- DLC発見: 親ゲーム（セール発見分＋Game Pass収録＋過去掲載分）のアドオンを和集合に追加 ----
   // 失敗してもゲームのみで継続する。addonSet は「アドオン由来」の権威フラグとして使う。
   const addonSet = new Set();
+  let addonParents = new Set();
   if (!process.env.ADDON_SKIP) {
     try {
       const parentSet = new Set(ids);
@@ -453,7 +511,9 @@ async function main() {
       for (const k of Object.keys(extras)) parentSet.add(k.toUpperCase());
       let parentIds = [...parentSet];
       if (process.env.ADDON_PARENTS_LIMIT) parentIds = parentIds.slice(0, Number(process.env.ADDON_PARENTS_LIMIT));
-      const addonIds = await fetchAddonIds(parentIds);
+      const addonRes = await fetchAddonIds(parentIds);
+      const addonIds = addonRes.found;
+      addonParents = addonRes.parentsWithAddons;
       const idSet = new Set(ids);
       let addedAddon = 0;
       for (const a of addonIds) {
@@ -563,12 +623,16 @@ async function main() {
     } catch (e) {
       console.log(`US: セールチャンネル取得失敗（MS一覧のみで継続）: ${e.message}`);
     }
-    try {
-      const bbfUs = await fetchChannelIds('en-US', 'US', 'BEYOND-BLACK-FRIDAY', 'BEYOND-BLACK-FRIDAY');
-      const addedBbfUs = unionIds(us.ids, bbfUs);
-      console.log(`US: Beyond Black Friday チャンネル ${bbfUs.length} 件 / 新規追加 ${addedBbfUs} 件`);
-    } catch (e) {
-      console.log(`US: Beyond Black Friday チャンネル取得失敗（他のソースで継続）: ${e.message}`);
+    if (jstDateOf(new Date()) <= '2026-12-18') {
+      try {
+        const bbfUs = await fetchChannelIds('en-US', 'US', 'BEYOND-BLACK-FRIDAY', 'BEYOND-BLACK-FRIDAY');
+        const addedBbfUs = unionIds(us.ids, bbfUs);
+        console.log(`US: Beyond Black Friday チャンネル ${bbfUs.length} 件 / 新規追加 ${addedBbfUs} 件`);
+      } catch (e) {
+        console.log(`US: Beyond Black Friday チャンネル取得失敗（他のソースで継続）: ${e.message}`);
+      }
+    } else {
+      console.log('US: Beyond Black Friday チャンネルは期限切れのため取得しません');
     }
     const usGp = await fetchGamePassIds('US', 'en-us');
     console.log(`US: Game Pass収録リスト ${usGp.size} 件`);
@@ -581,7 +645,7 @@ async function main() {
         for (const k of Object.keys(extras)) usParentSet.add(k.toUpperCase());
         let usParentIds = [...usParentSet];
         if (process.env.ADDON_PARENTS_LIMIT) usParentIds = usParentIds.slice(0, Number(process.env.ADDON_PARENTS_LIMIT));
-        const usAddonIds = await fetchAddonIds(usParentIds, 'en-US', 'US');
+        const usAddonIds = (await fetchAddonIds(usParentIds, 'en-US', 'US')).found;
         const usIdSet0 = new Set(us.ids);
         let addedUsAddon = 0;
         for (const a of usAddonIds) {
@@ -737,6 +801,98 @@ async function main() {
   console.log(`ギャラリー: ${Object.keys(gallery).length} 件`);
   console.log(`価格履歴: 新規 ${histNew} 件 / 価格変更 ${histChanged} 件 / 累計 ${Object.keys(hist).length} 件`);
 
+  // ---- XBOX Game Pass チェック用カタログ（公式 sigl のプラン別リスト） ----
+  // 失敗してもセール側を止めない。失敗時や掲載が異常に少ない回は前回分を維持する。
+  let gpCatItems = null;
+  let gpSoonItems = null;
+  try {
+    const plans = await fetchGamePassPlans();
+    const leavingSet = await fetchSiglUnion(GP_LEAVING_SIGLS);
+    const comingIds = await fetchSiglUnion(GP_COMING_SIGLS);
+    console.log(`GP: まもなく終了 ${leavingSet.size} 件 / 近日追加 ${comingIds.size} 件`);
+    const gpUnion = [...plans.ult];
+    const [gpJa, gpEn] = [await fetchCatalog(gpUnion, 'ja-JP'), await fetchCatalog(gpUnion, 'en-US')];
+    // 公式実績リストの合計G（有料DLC追加実績バッジ用）
+    let achTotals = {};
+    try {
+      const ach = JSON.parse(readFileSync(join(ROOT, 'ach-lists.json'), 'utf8'));
+      for (const [pid, e] of Object.entries(ach)) {
+        if (e && Array.isArray(e.list) && e.list.length) achTotals[pid] = e.list.reduce((s, a) => s + (a[1] || 0), 0);
+      }
+    } catch { achTotals = {}; }
+    // 追加日トラッキング（gp-history.json。消えたIDは残し、再追加で初出日がリセットされない）
+    let gpHist = {};
+    try { gpHist = JSON.parse(readFileSync(join(ROOT, 'gp-history.json'), 'utf8')); } catch { gpHist = {}; }
+    let gpHistNew = 0;
+    const builtGpCat = [];
+    for (const id of gpUnion) {
+      const p = gpJa.get(id);
+      const lp = p?.LocalizedProperties?.[0];
+      if (!p || !lp) continue;
+      const enTitle = gpEn.get(id)?.LocalizedProperties?.[0]?.ProductTitle || lp.ProductTitle;
+      if (!gpHist[id]) { gpHist[id] = today; gpHistNew++; }
+      const pl = [];
+      if (plans.ess.has(id)) pl.push('ess');
+      else if (plans.prem.has(id)) pl.push('prem');
+      else pl.push('ult');
+      if (plans.pcgp.has(id)) pl.push('pcgp');
+      if (plans.ea.has(id)) pl.push('ea');
+      if (plans.ubi.has(id)) pl.push('ubi');
+      const item = {
+        id,
+        t: lp.ProductTitle,
+        en: enTitle,
+        pub: lp.PublisherName || '',
+        url: `https://www.xbox.com/ja-JP/games/store/${slugify(enTitle)}/${id}`,
+        start: gpHist[id],
+        pl,
+        ad: gpHist[id],
+      };
+      const img = NO_COVER.has(id) ? null : pickImage(lp);
+      if (img) item.img = img;
+      const gal = pickGallery(lp);
+      if (gal.length && !gallery[id]) gallery[id] = gal;
+      const rt = pickRating(p);
+      if (rt) item.rt = rt;
+      if (leavingSet.has(id)) item.lv = 1;
+      if (bundledIds(p).length) item.bnd = 1;
+      if (addonParents.has(id) && (achTotals[id] || 0) > 1000) item.dlcach = 1;
+      const x = extras[id];
+      if (x) item.x = x;
+      builtGpCat.push(item);
+    }
+    if (builtGpCat.length >= 100) {
+      writeFileSync(join(ROOT, 'gp-history.json'), JSON.stringify(gpHist));
+      gpCatItems = builtGpCat;
+      console.log(`GPカタログ: 掲載 ${builtGpCat.length} 件 / 新規追加日 ${gpHistNew} 件 / まもなく終了 ${builtGpCat.filter((it) => it.lv).length} 件 / DLC追加実績かも ${builtGpCat.filter((it) => it.dlcach).length} 件`);
+      console.log(`GPカタログ: プラン別 エッセンシャル ${builtGpCat.filter((it) => it.pl.includes('ess')).length} / プレミアム ${builtGpCat.filter((it) => it.pl.includes('prem')).length} / Ultimate ${builtGpCat.filter((it) => it.pl.includes('ult')).length} / PC Game Pass ${builtGpCat.filter((it) => it.pl.includes('pcgp')).length} / EA Play ${builtGpCat.filter((it) => it.pl.includes('ea')).length} / Ubisoft+ ${builtGpCat.filter((it) => it.pl.includes('ubi')).length}`);
+    } else {
+      console.log(`GPカタログ: 掲載 ${builtGpCat.length} 件と少ないため前回分を維持します`);
+    }
+    // 近日追加：カタログからタイトル・カバーを付け、発売日が未来のものだけ日付を表示
+    const [csJa, csEn] = [await fetchCatalog([...comingIds], 'ja-JP'), await fetchCatalog([...comingIds], 'en-US')];
+    const builtSoon = [];
+    for (const id of comingIds) {
+      const p = csJa.get(id);
+      const lp = p?.LocalizedProperties?.[0];
+      if (!p || !lp) continue;
+      const enTitle = csEn.get(id)?.LocalizedProperties?.[0]?.ProductTitle || lp.ProductTitle;
+      const rel = p.MarketProperties?.[0]?.OriginalReleaseDate || '';
+      // 9998-12-30 は発売日未定のプレースホルダーのため日付なしとする
+      const dt = rel && rel.slice(0, 10) > today && rel.slice(0, 4) < '2100' ? rel.slice(0, 10) : '';
+      const sItem = { id, t: lp.ProductTitle, en: enTitle, url: `https://www.xbox.com/ja-JP/games/store/${slugify(enTitle)}/${id}`, dt };
+      const img2 = NO_COVER.has(id) ? null : pickImage(lp);
+      if (img2) sItem.img = img2;
+      builtSoon.push(sItem);
+    }
+    gpSoonItems = builtSoon;
+    console.log(`GP近日追加: ${builtSoon.length} 件`);
+  } catch (e) {
+    console.log(`GPカタログ取得に失敗（前回分を維持）: ${e.message}`);
+  }
+  // GPカタログ分のギャラリーも gallery.json に反映する（上の書き出しより後で集めた分）
+  writeFileSync(join(ROOT, 'gallery.json'), JSON.stringify(gallery));
+
   // PC専用タイトルは ITEMS_PC へ分離する（価格履歴・新着判定は分離前の全件で行う）。
   // 判定が異常に少ない回は分離せず、前回の ITEMS_PC を維持する（安全装置）。
   let pcItems = items.filter((it) => it.pc);
@@ -767,6 +923,14 @@ async function main() {
     const spanPc = extractArray(html, 'var ITEMS_PC =');
     html = html.slice(0, spanPc.open) + JSON.stringify(pcItems) + html.slice(spanPc.close + 1);
   } catch { console.log('ITEMS_PC の埋め込み先がありません'); }
+  try {
+    const spanGpCat = extractArray(html, 'var ITEMS_GPCAT =');
+    html = html.slice(0, spanGpCat.open) + JSON.stringify(gpCatItems ?? oldGpCatItems) + html.slice(spanGpCat.close + 1);
+  } catch { console.log('ITEMS_GPCAT の埋め込み先がありません'); }
+  try {
+    const spanGpSoon = extractArray(html, 'var GP_SOON =');
+    html = html.slice(0, spanGpSoon.open) + JSON.stringify(gpSoonItems ?? oldGpSoon) + html.slice(spanGpSoon.close + 1);
+  } catch { console.log('GP_SOON の埋め込み先がありません'); }
 
   // 新着メモの「前回リスト」表記 ← いま差し替えた版の日時と件数（タイムスタンプ一括置換より先に退避）
   html = html.replace(/(<span id="prevTs">)[^<]*(<\/span>)/, `$1@@OLDTS@@$2`);
