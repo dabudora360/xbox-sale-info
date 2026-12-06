@@ -835,16 +835,22 @@ async function main() {
     // 追加日の外部ソース: コミュニティ管理の Game Pass Master List（u/ABattleVet のスプレッドシート）。
     // 新規タイトルはまずここで追加日を引く。EA Play 作品の 2020-11-10 より前の日付は EA ボルト時代の
     // 日付の可能性が高いため採用しない（Game Pass 参加は EA Play 統合の 2020-11-10 以降）。
-    const gpSheetNorm = (s) => (s || '').toLowerCase().replace(/[™®©]/g, '').replace(/['’]/g, "'").replace(/biohazard/g, 'resident evil').replace(/[^a-z0-9]+/g, ' ').trim();
-    const gpSheetStrip = (s) => {
-      let x = ' ' + gpSheetNorm(s) + ' ';
-      const pats = [/ (xbox one|xbox series x s|series x s) *$/, / (for windows|for xbox) *$/, / (windows 10|windows|pc) *$/, / (standard edition|digital standard edition|standard|anniversary edition|year 2 edition|game of the year edition|ultimate edition|definitive edition|complete edition|edition|version) *$/, / (game preview|preview) *$/];
+    // 表記ゆれ吸収: 年号・版表記・プラットフォーム接尾辞・日本版タイトル（BIOHAZARD等）を正規化して照合する。
+    // ただしカタログ側とシート側で異なる年号が付いている場合は別作品（リメイク等）とみなして照合しない。
+    const gpSheetYear = (s) => { const m = (s || '').match(/\b(19|20)\d{2}\b/); return m ? m[0] : null; };
+    const gpSheetNorm = (s) => {
+      let x = (s || '').toLowerCase().replace(/[™®©]/g, '').replace(/&/g, ' and ').replace(/['’]/g, "'").replace(/biohazard/g, 'resident evil').replace(/psychobreak/g, 'evil within').replace(/[^a-z0-9]+/g, ' ');
+      x = ' ' + x + ' ';
+      x = x.replace(/\b(19|20)\d{2}\b/g, ' ');
+      x = x.replace(/\b(z|ver|re|version)\b/g, ' ');
+      const pats = [/ (xbox one|xbox series x s|series x s) *$/, / (for windows|for xbox) *$/, / (windows 10|windows|pc) *$/, / (standard edition|digital standard edition|standard|anniversary edition|year \d+ edition|year \d+|game of the year edition|ultimate edition|definitive edition|complete edition|ea play edition|edition) *$/, / (game preview|preview) *$/];
       let prev = ''; let guard = 0;
       while (prev !== x && guard++ < 8) { prev = x; for (const p of pats) x = x.replace(p, ' '); }
-      return x.trim();
+      x = x.replace(/^ the /, ' ');
+      return x.replace(/\s+/g, ' ').trim();
     };
     const gpSheetByTitle = new Map();
-    const gpSheetByStrip = new Map();
+    const gpSheetByFlat = new Map();
     try {
       const gviz = await (await fetch('https://docs.google.com/spreadsheets/d/1kspw-4paT-eE5-mrCrc4R9tg70lH2ZTFrJOUmOtOytg/gviz/tq?tqx=out:json&gid=0')).text();
       const table = JSON.parse(gviz.replace(/^\/\*O_o\*\/\ngoogle\.visualization\.Query\.setResponse\(/, '').replace(/\);\s*$/, '')).table;
@@ -856,20 +862,23 @@ async function main() {
         const m = addedRaw.match(/Date\((\d+),(\d+),(\d+)\)/);
         if (!m) continue;
         const added = `${m[1]}-${String(+m[2] + 1).padStart(2, '0')}-${String(+m[3]).padStart(2, '0')}`;
+        const entry = { added, year: gpSheetYear(game) };
         const k1 = gpSheetNorm(game);
-        if (!gpSheetByTitle.has(k1)) gpSheetByTitle.set(k1, added);
-        const k2 = gpSheetStrip(game);
-        if (!gpSheetByStrip.has(k2)) gpSheetByStrip.set(k2, added);
+        if (!gpSheetByTitle.has(k1)) gpSheetByTitle.set(k1, entry);
+        const k2 = k1.replace(/ /g, '');
+        if (!gpSheetByFlat.has(k2)) gpSheetByFlat.set(k2, entry);
       }
       console.log(`GP追加日シート: ${gpSheetByTitle.size} 件`);
     } catch (e) {
       console.log('GP追加日シートの取得に失敗（追加日は本日で記録）:', e.message);
     }
     const gpSheetDateFor = (enTitle, jpTitle, isEa) => {
-      const d = gpSheetByTitle.get(gpSheetNorm(enTitle)) || gpSheetByTitle.get(gpSheetNorm(jpTitle)) || gpSheetByStrip.get(gpSheetStrip(enTitle)) || gpSheetByTitle.get(gpSheetStrip(enTitle));
-      if (!d) return null;
-      if (isEa && d < '2020-11-10') return null;
-      return d;
+      const year = gpSheetYear(enTitle) || gpSheetYear(jpTitle);
+      const hit = gpSheetByTitle.get(gpSheetNorm(enTitle)) || gpSheetByTitle.get(gpSheetNorm(jpTitle)) || gpSheetByFlat.get(gpSheetNorm(enTitle).replace(/ /g, '')) || gpSheetByFlat.get(gpSheetNorm(jpTitle).replace(/ /g, ''));
+      if (!hit) return null;
+      if (year && hit.year && year !== hit.year) return null;
+      if (isEa && hit.added < '2020-11-10') return null;
+      return hit.added;
     };
     const builtGpCat = [];
     for (const id of gpUnion) {
