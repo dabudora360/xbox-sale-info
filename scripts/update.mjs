@@ -832,13 +832,52 @@ async function main() {
     let gpHist = {};
     try { gpHist = JSON.parse(readFileSync(join(ROOT, 'gp-history.json'), 'utf8')); } catch { gpHist = {}; }
     let gpHistNew = 0;
+    // 追加日の外部ソース: コミュニティ管理の Game Pass Master List（u/ABattleVet のスプレッドシート）。
+    // 新規タイトルはまずここで追加日を引く。EA Play 作品の 2020-11-10 より前の日付は EA ボルト時代の
+    // 日付の可能性が高いため採用しない（Game Pass 参加は EA Play 統合の 2020-11-10 以降）。
+    const gpSheetNorm = (s) => (s || '').toLowerCase().replace(/[™®©]/g, '').replace(/['’]/g, "'").replace(/biohazard/g, 'resident evil').replace(/[^a-z0-9]+/g, ' ').trim();
+    const gpSheetStrip = (s) => {
+      let x = ' ' + gpSheetNorm(s) + ' ';
+      const pats = [/ (xbox one|xbox series x s|series x s) *$/, / (for windows|for xbox) *$/, / (windows 10|windows|pc) *$/, / (standard edition|digital standard edition|standard|anniversary edition|year 2 edition|game of the year edition|ultimate edition|definitive edition|complete edition|edition|version) *$/, / (game preview|preview) *$/];
+      let prev = ''; let guard = 0;
+      while (prev !== x && guard++ < 8) { prev = x; for (const p of pats) x = x.replace(p, ' '); }
+      return x.trim();
+    };
+    const gpSheetByTitle = new Map();
+    const gpSheetByStrip = new Map();
+    try {
+      const gviz = await (await fetch('https://docs.google.com/spreadsheets/d/1kspw-4paT-eE5-mrCrc4R9tg70lH2ZTFrJOUmOtOytg/gviz/tq?tqx=out:json&gid=0')).text();
+      const table = JSON.parse(gviz.replace(/^\/\*O_o\*\/\ngoogle\.visualization\.Query\.setResponse\(/, '').replace(/\);\s*$/, '')).table;
+      for (const row of table.rows.slice(2)) {
+        const c = row.c || [];
+        const game = c[0]?.v;
+        const addedRaw = c[4]?.v;
+        if (!game || typeof addedRaw !== 'string') continue;
+        const m = addedRaw.match(/Date\((\d+),(\d+),(\d+)\)/);
+        if (!m) continue;
+        const added = `${m[1]}-${String(+m[2] + 1).padStart(2, '0')}-${String(+m[3]).padStart(2, '0')}`;
+        const k1 = gpSheetNorm(game);
+        if (!gpSheetByTitle.has(k1)) gpSheetByTitle.set(k1, added);
+        const k2 = gpSheetStrip(game);
+        if (!gpSheetByStrip.has(k2)) gpSheetByStrip.set(k2, added);
+      }
+      console.log(`GP追加日シート: ${gpSheetByTitle.size} 件`);
+    } catch (e) {
+      console.log('GP追加日シートの取得に失敗（追加日は本日で記録）:', e.message);
+    }
+    const gpSheetDateFor = (enTitle, jpTitle, isEa) => {
+      const d = gpSheetByTitle.get(gpSheetNorm(enTitle)) || gpSheetByTitle.get(gpSheetNorm(jpTitle)) || gpSheetByStrip.get(gpSheetStrip(enTitle)) || gpSheetByTitle.get(gpSheetStrip(enTitle));
+      if (!d) return null;
+      if (isEa && d < '2020-11-10') return null;
+      return d;
+    };
     const builtGpCat = [];
     for (const id of gpUnion) {
       const p = gpJa.get(id);
       const lp = p?.LocalizedProperties?.[0];
       if (!p || !lp) continue;
       const enTitle = gpEn.get(id)?.LocalizedProperties?.[0]?.ProductTitle || lp.ProductTitle;
-      if (!gpHist[id]) { gpHist[id] = today; gpHistNew++; }
+      if (!gpHist[id]) { gpHist[id] = gpSheetDateFor(enTitle, lp.ProductTitle, plans.ea.has(id)) || today; gpHistNew++; }
       const pl = [];
       if (plans.ess.has(id)) pl.push('ess');
       else if (plans.prem.has(id)) pl.push('prem');
