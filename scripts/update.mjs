@@ -912,11 +912,19 @@ async function main() {
       if (rt) item.rt = rt;
       if (leavingSet.has(id)) item.lv = 1;
       if (bundledIds(p).length) item.bnd = 1;
+      if (pickPcOnly(p, lp.ProductTitle, enTitle)) item.pco = 1;
       if (addonParents.has(id) && (achTotals[id] || 0) > 1000) item.dlcach = 1;
       const x = extras[id];
       if (x) item.x = x;
       builtGpCat.push(item);
     }
+    // 「一緒にプレイする」(availableOn) が PC のみの商品も PC専用へ寄せる（セール側と同じ和集合ルール）
+    try {
+      const availMapGp = await fetchAvailableOnMap(builtGpCat.map((it) => it.id));
+      for (const it of builtGpCat) {
+        if (!it.pco && availableOnPcOnly(availMapGp.get(it.id.toUpperCase()))) it.pco = 1;
+      }
+    } catch { /* 判定材料なしとして継続 */ }
     if (builtGpCat.length >= 100) {
       writeFileSync(join(ROOT, 'gp-history.json'), JSON.stringify(gpHist));
       gpCatItems = builtGpCat;
