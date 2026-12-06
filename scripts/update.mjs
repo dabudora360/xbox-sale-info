@@ -393,6 +393,12 @@ const GP_PLAN_SIGLS = {
 const GP_LEAVING_SIGLS = ['393f05bf-e596-4ef6-9487-6d4fa0eab987', 'cc7fc951-d00f-410e-9e02-5e4628e04163'];
 // 近日追加（公式 coming soon リスト。追加予定日は sigl 応答に無く、発売日が未来のものだけその日付を表示）
 const GP_COMING_SIGLS = ['095bda36-f5cd-43f2-9ee1-0a72f371fb96', '4165f752-d702-49c8-886b-fb57936f6bae', 'f7534504-9c98-45aa-b8e9-95670783bc03'];
+// Ubisoft+ プレミアム（単独プラン）の Xbox 向け対応ソフト。xbox.com の
+// /games/browse/ubisoft-plus に紐づく emerald browse チャンネル。Game Pass の
+// sigl には出てこないため別途取得する。2026-12-06 に検証：JP 102件 / US 120件 /
+// 和集合 120件、全件 Ubisoft 発行・DisplayCatalog で解決。プレミアムエディション
+// の SKU が中心（Classics との重なりは 47件）。
+const UBIP_CHANNEL_ID = 'UBISOFT-PLUS';
 
 async function fetchSiglIds(id, market = 'JP', langTag = 'ja-jp') {
   const set = new Set();
@@ -461,6 +467,8 @@ async function main() {
   try { oldGpCatItems = JSON.parse(extractArray(html, 'var ITEMS_GPCAT =').text); } catch { oldGpCatItems = []; }
   let oldGpSoon = [];
   try { oldGpSoon = JSON.parse(extractArray(html, 'var GP_SOON =').text); } catch { oldGpSoon = []; }
+  let oldUbipItems = [];
+  try { oldUbipItems = JSON.parse(extractArray(html, 'var ITEMS_UBIP =').text); } catch { oldUbipItems = []; }
   let oldUsCov = [0, 0, 0];
   const covM = html.match(/var US_COV = \[([\d,\s]*)\];/);
   if (covM) oldUsCov = covM[1].split(',').map((v) => Number(v.trim()) || 0);
@@ -890,6 +898,59 @@ async function main() {
   } catch (e) {
     console.log(`GPカタログ取得に失敗（前回分を維持）: ${e.message}`);
   }
+
+  // ---- Ubisoft+ プレミアム対応ソフト（GPモードの「Ubisoft+ プレミアム」ボタン用） ----
+  // Game Pass カタログには出てこない単独プランの対応ソフト。UBISOFT-PLUS チャンネル
+  // （JP＋US の和集合）から取り、DisplayCatalog でタイトル・価格等を付ける。
+  // 失敗してもセール側・GP側を止めない。失敗時や掲載が異常に少ない回は前回分を維持する。
+  let ubipItems = null;
+  try {
+    const ubipIds = [...new Set([
+      ...(await fetchChannelIds('ja-JP', 'JP', UBIP_CHANNEL_ID, UBIP_CHANNEL_ID)),
+      ...(await fetchChannelIds('en-US', 'US', UBIP_CHANNEL_ID, UBIP_CHANNEL_ID)),
+    ])];
+    const [ubJa, ubEn] = [await fetchCatalog(ubipIds, 'ja-JP'), await fetchCatalog(ubipIds, 'en-US')];
+    const builtUbip = [];
+    for (const id of ubipIds) {
+      const p = ubJa.get(id);
+      const lp = p?.LocalizedProperties?.[0];
+      const picked = p ? pickPriceAndDates(p) : null;
+      if (!p || !lp || !picked) continue;
+      const enTitle = ubEn.get(id)?.LocalizedProperties?.[0]?.ProductTitle || lp.ProductTitle;
+      const price = picked.price.ListPrice;
+      const msrp = picked.price.MSRP;
+      const item = {
+        id,
+        t: lp.ProductTitle,
+        en: enTitle,
+        pub: lp.PublisherName || '',
+        p: price,
+        m: msrp,
+        pct: Math.round((1 - price / msrp) * 100),
+        end: picked.cond.EndDate,
+        url: `https://www.xbox.com/ja-JP/games/store/${slugify(enTitle)}/${id}`,
+        ubip: 1,
+      };
+      const img = NO_COVER.has(id) ? null : pickImage(lp);
+      if (img) item.img = img;
+      const gal = pickGallery(lp);
+      if (gal.length && !gallery[id]) gallery[id] = gal;
+      const rt = pickRating(p);
+      if (rt) item.rt = rt;
+      if (bundledIds(p).length) item.bnd = 1;
+      const x = extras[id];
+      if (x) item.x = x;
+      builtUbip.push(item);
+    }
+    if (builtUbip.length >= 10) {
+      ubipItems = builtUbip;
+      console.log(`Ubisoft+ プレミアム: 掲載 ${builtUbip.length} 件 / セール中 ${builtUbip.filter((it) => it.pct > 0).length} 件`);
+    } else {
+      console.log(`Ubisoft+ プレミアム: 掲載 ${builtUbip.length} 件と少ないため前回分を維持します`);
+    }
+  } catch (e) {
+    console.log(`Ubisoft+ プレミアム取得に失敗（前回分を維持）: ${e.message}`);
+  }
   // GPカタログ分のギャラリーも gallery.json に反映する（上の書き出しより後で集めた分）
   writeFileSync(join(ROOT, 'gallery.json'), JSON.stringify(gallery));
 
@@ -931,6 +992,10 @@ async function main() {
     const spanGpSoon = extractArray(html, 'var GP_SOON =');
     html = html.slice(0, spanGpSoon.open) + JSON.stringify(gpSoonItems ?? oldGpSoon) + html.slice(spanGpSoon.close + 1);
   } catch { console.log('GP_SOON の埋め込み先がありません'); }
+  try {
+    const spanUbip = extractArray(html, 'var ITEMS_UBIP =');
+    html = html.slice(0, spanUbip.open) + JSON.stringify(ubipItems ?? oldUbipItems) + html.slice(spanUbip.close + 1);
+  } catch { console.log('ITEMS_UBIP の埋め込み先がありません'); }
 
   // 新着メモの「前回リスト」表記 ← いま差し替えた版の日時と件数（タイムスタンプ一括置換より先に退避）
   html = html.replace(/(<span id="prevTs">)[^<]*(<\/span>)/, `$1@@OLDTS@@$2`);
