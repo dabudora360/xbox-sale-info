@@ -169,7 +169,7 @@ function availableOnPcOnly(a) {
 // emerald FD の browse を EncodedCT でページングして全IDを取る。MSストアの
 // セール一覧に載らない DLC / PC版などが含まれるため、呼び出し側で和集合にする。
 const CHANNEL_URL = 'https://emerald.xboxservices.com/xboxcomfd/browse';
-async function fetchChannelPage(locale, market, ct) {
+async function fetchChannelPage(locale, market, ct, channelId = 'DynamicChannel.gamedeals', channelKey = 'DYNAMICCHANNEL.GAMEDEALS') {
   // 応答に channels が欠けることがあるため、パースまで含めて再試行する
   let last;
   for (let i = 0; i < 3; i++) {
@@ -186,20 +186,20 @@ async function fetchChannelPage(locale, market, ct) {
           'X-XBL-Contract-Version': '3',
           'x-xbl-market': market,
           Origin: 'https://www.xbox.com',
-          Referer: `https://www.xbox.com/${locale}/games/browse/DynamicChannel.gamedeals`,
+          Referer: `https://www.xbox.com/${locale}/games/browse/${channelId}`,
           'User-Agent': UA['User-Agent'],
         },
         body: JSON.stringify({
-          ChannelId: 'DynamicChannel.gamedeals',
+          ChannelId: channelId,
           Filters: null,
           ReturnFilters: false,
-          ChannelKeyToBeUsedInResponse: 'DYNAMICCHANNEL.GAMEDEALS',
+          ChannelKeyToBeUsedInResponse: channelKey,
           EncodedCT: ct,
         }),
       });
       const data = await res.json();
-      // キーは "DYNAMICCHANNEL.GAMEDEALS" というドット込みの1つの文字列
-      const ch = data?.channels?.['DYNAMICCHANNEL.GAMEDEALS'];
+      // キーは "DYNAMICCHANNEL.GAMEDEALS" のようなドット込みの1つの文字列
+      const ch = data?.channels?.[channelKey];
       if (ch) return ch;
       last = new Error('チャンネル応答に channels がありません');
     } catch (e) { last = e; }
@@ -207,12 +207,12 @@ async function fetchChannelPage(locale, market, ct) {
   }
   throw last;
 }
-async function fetchChannelIds(locale = 'ja-JP', market = 'JP') {
+async function fetchChannelIds(locale = 'ja-JP', market = 'JP', channelId = 'DynamicChannel.gamedeals', channelKey = 'DYNAMICCHANNEL.GAMEDEALS') {
   const ids = [];
   const seen = new Set();
   let ct = null;
   for (let page = 0; page < 200; page++) {
-    const ch = await fetchChannelPage(locale, market, ct);
+    const ch = await fetchChannelPage(locale, market, ct, channelId, channelKey);
     for (const p of ch.products || []) {
       const id = String(p.productId || '').toUpperCase();
       if (id && !seen.has(id)) { seen.add(id); ids.push(id); }
@@ -296,7 +296,7 @@ async function fetchCatalog(ids, lang, market = 'JP') {
 // 親ゲームごとに xbox.com の「このゲームのアドオン」コレクションを引き、
 // アドオンの商品IDを和集合で集める。DLCセールは本体のセール一覧に載らない
 // ことが多いための発見専用ソースで、価格・割引の判定は DisplayCatalog 側で行う。
-async function fetchAddonIds(parentIds) {
+async function fetchAddonIds(parentIds, locale = 'ja-JP', market = 'JP') {
   const found = new Set();
   let idx = 0, done = 0;
   const worker = async () => {
@@ -308,7 +308,7 @@ async function fetchAddonIds(parentIds) {
         let ch = null;
         for (let t = 0; t < 3 && !ch; t++) {
           try {
-            const res = await fetchRetry(`${CHANNEL_URL}?locale=ja-JP`, {
+            const res = await fetchRetry(`${CHANNEL_URL}?locale=${locale}`, {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -318,9 +318,9 @@ async function fetchAddonIds(parentIds) {
                 'x-xbl-client-name': 'xbox.com',
                 'x-xbl-client-type': 'web',
                 'X-XBL-Contract-Version': '3',
-                'x-xbl-market': 'JP',
+                'x-xbl-market': market,
                 Origin: 'https://www.xbox.com',
-                Referer: 'https://www.xbox.com/ja-JP/games',
+                Referer: `https://www.xbox.com/${locale}/games`,
                 'User-Agent': UA['User-Agent'],
               },
               body: JSON.stringify({
@@ -425,6 +425,16 @@ async function main() {
   } catch (e) {
     console.log(`セールチャンネル(JP)取得失敗（MS一覧のみで継続）: ${e.message}`);
   }
+  // Beyond Black Friday セール本体のチャンネルも和集合にする（2026-12-06 漏れチェックで追加）。
+  // DLCセールの対象は親ゲーム経由のアドオン発見だけでは親セット漏れが起きるため、
+  // セール公式チャンネルの掲載IDを直接発見ソースに加える。終了後は割引判定で自然に落ちる。
+  try {
+    const bbf = await fetchChannelIds('ja-JP', 'JP', 'BEYOND-BLACK-FRIDAY', 'BEYOND-BLACK-FRIDAY');
+    const addedBbf = unionIds(ids, bbf);
+    console.log(`ソース追加: Beyond Black Friday チャンネル(JP) ${bbf.length} 件 / 新規追加 ${addedBbf} 件`);
+  } catch (e) {
+    console.log(`Beyond Black Friday チャンネル(JP)取得失敗（他のソースで継続）: ${e.message}`);
+  }
   if (ids.length < 10) throw new Error('商品IDをほとんど取得できませんでした。中断します');
 
   // 実績データ（ta-extras.json があればマージする）
@@ -491,6 +501,7 @@ async function main() {
     const rt = pickRating(p);
     if (rt) item.rt = rt;
     if (addonSet.has(id) || isStandaloneDlc(lp.ProductTitle, enTitle)) item.dlc = 1;
+    if (bundledIds(p).length) item.bnd = 1;
     if (pickPcOnly(p, lp.ProductTitle, enTitle)) item.pc = 1;
     items.push(item);
   }
@@ -526,7 +537,7 @@ async function main() {
     if (low) { it.dlow = low; dekuCount++; }
   }
   console.log(`過去最安データ付与 ${dekuCount} 件`);
-  console.log(`Game Pass付与 ${items.filter((it) => it.gp).length} 件 / DLC単品推定 ${items.filter((it) => it.dlc).length} 件`);
+  console.log(`Game Pass付与 ${items.filter((it) => it.gp).length} 件 / DLC単品推定 ${items.filter((it) => it.dlc).length} 件 / バンドルフラグ ${items.filter((it) => it.bnd).length} 件`);
 
   // ---- バンドル逆引き（このゲームが含まれるセール中のバンドル） ----
   const bundles = {};
@@ -552,9 +563,37 @@ async function main() {
     } catch (e) {
       console.log(`US: セールチャンネル取得失敗（MS一覧のみで継続）: ${e.message}`);
     }
-    const usCat = await fetchCatalog(us.ids, 'en-US', 'US');
+    try {
+      const bbfUs = await fetchChannelIds('en-US', 'US', 'BEYOND-BLACK-FRIDAY', 'BEYOND-BLACK-FRIDAY');
+      const addedBbfUs = unionIds(us.ids, bbfUs);
+      console.log(`US: Beyond Black Friday チャンネル ${bbfUs.length} 件 / 新規追加 ${addedBbfUs} 件`);
+    } catch (e) {
+      console.log(`US: Beyond Black Friday チャンネル取得失敗（他のソースで継続）: ${e.message}`);
+    }
     const usGp = await fetchGamePassIds('US', 'en-us');
     console.log(`US: Game Pass収録リスト ${usGp.size} 件`);
+    // ---- US版 DLC発見: JPと同じ仕組みを US の親セットで回す（2026-12-06 追加） ----
+    const usAddonSet = new Set();
+    if (!process.env.ADDON_US_SKIP) {
+      try {
+        const usParentSet = new Set(us.ids);
+        for (const g of usGp) usParentSet.add(g);
+        for (const k of Object.keys(extras)) usParentSet.add(k.toUpperCase());
+        let usParentIds = [...usParentSet];
+        if (process.env.ADDON_PARENTS_LIMIT) usParentIds = usParentIds.slice(0, Number(process.env.ADDON_PARENTS_LIMIT));
+        const usAddonIds = await fetchAddonIds(usParentIds, 'en-US', 'US');
+        const usIdSet0 = new Set(us.ids);
+        let addedUsAddon = 0;
+        for (const a of usAddonIds) {
+          usAddonSet.add(a);
+          if (!usIdSet0.has(a)) { usIdSet0.add(a); us.ids.push(a); addedUsAddon++; }
+        }
+        console.log(`US: DLC発見: 親 ${usParentIds.length} 件 / アドオン ${usAddonIds.size} 件 / ID新規追加 ${addedUsAddon} 件`);
+      } catch (e) {
+        console.log(`US: DLC発見に失敗（ゲームのみで継続）: ${e.message}`);
+      }
+    }
+    const usCat = await fetchCatalog(us.ids, 'en-US', 'US');
     const built = [];
     let usDropped = 0;
     for (const id of us.ids) {
@@ -585,12 +624,14 @@ async function main() {
       if (usGp.has(id)) item.gp = 1;
       const rt2 = pickRating(p);
       if (rt2) item.rt = rt2;
-      if (isStandaloneDlc(title, title)) item.dlc = 1;
+      if (usAddonSet.has(id) || isStandaloneDlc(title, title)) item.dlc = 1;
+      if (bundledIds(p).length) item.bnd = 1;
       const x = extras[id];
       if (x) item.x = x;
       built.push(item);
     }
     console.log(`US: 掲載 ${built.length} 件 / 除外 ${usDropped} 件`);
+    console.log(`US: DLCフラグ ${built.filter((it) => it.dlc).length} 件 / バンドルフラグ ${built.filter((it) => it.bnd).length} 件`);
     const usIdSet = new Set(built.map((x) => x.id));
     for (const bit of built) {
       for (const cid of bundledIds(usCat.get(bit.id))) {
@@ -643,6 +684,7 @@ async function main() {
       if (rt) item.rt = rt;
       if (gpSet.has(id)) item.gp = 1;
       if (isStandaloneDlc(lp.ProductTitle, enTitle)) item.dlc = 1;
+      if (bundledIds(gp).length) item.bnd = 1;
       const x = extras[id];
       if (x) item.x = x;
       builtGp.push(item);
