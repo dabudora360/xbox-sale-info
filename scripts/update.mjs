@@ -469,7 +469,7 @@ function newsDecodeEntities(s) {
     .trim();
 }
 function newsStripTags(s) {
-  return newsDecodeEntities(String(s || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+  return newsDecodeEntities(String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 }
 function newsTag(block, name) {
   const m = block.match(new RegExp('<' + name + '(?:\\s[^>]*)?>([\\s\\S]*?)</' + name + '>'));
@@ -504,12 +504,14 @@ async function fetchNewsText(url, ms = 25000) {
   } finally { clearTimeout(to); }
 }
 const NEWS_END_RE = /(servers?\s+(are\s+)?(shut|clos|sunset)|shutting down|server closure|delist|leaving (xbox )?game pass|removed from (xbox )?game pass|online (services|features|support).{0,30}(end|clos|discontinu)|discontinu(e|ed|ing) (the )?(online|server)|will be removed|sunset(s|ting)?\b|closes? (its|their) servers|end of service)/i;
+const NEWS_END_JA_RE = /(配信終了|サービス終了|サーバー終了|サーバー閉鎖|販売終了|配信を終了|サービスを終了)/;
 const NEWS_ACH_RE = /(achievement|gamerscore|\b\d{3,4}g\b)/i;
+const NEWS_ACH_JA_RE = /実績/;
 const NEWS_FUN_RE = /(funny|weird|incredible|hilarious|meme|easter egg|speedrun|world record|glitch|talking point|what are you playing|feature:|poll)/i;
 function classifyNews(title, desc, source) {
   const text = title + ' ' + (desc || '');
-  if (NEWS_END_RE.test(text)) return 'end';
-  if (NEWS_ACH_RE.test(title)) return 'ach';
+  if (NEWS_END_RE.test(text) || NEWS_END_JA_RE.test(text)) return 'end';
+  if (NEWS_ACH_RE.test(title) || NEWS_ACH_JA_RE.test(title)) return 'ach';
   if (source === 'Reddit') return 'fun';
   if (NEWS_FUN_RE.test(title)) return 'fun';
   return 'all';
@@ -537,6 +539,18 @@ async function fetchNewsItems() {
     const keep = items.filter((it) => /xbox|game ?pass/i.test(it.title + ' ' + it.desc + ' ' + it.cats.join(' ')));
     for (const it of keep.slice(0, 30)) push('Windows Central', it.title, it.link, it.date, it.desc);
   } catch (e) { console.log(`ニュース取得失敗 (Windows Central): ${e.message}`); }
+  try {
+    // AUTOMATON はタグ別フィードが古い内容で固定されるため、本体フィードから Xbox カテゴリの記事だけ拾う
+    const items = parseNewsRss(await fetchNewsText('https://automaton-media.com/feed'));
+    const keep = items.filter((it) => it.cats.some((c) => /xbox/i.test(c)) || /xbox|game ?pass/i.test(it.title));
+    for (const it of keep.slice(0, 20)) push('AUTOMATON', it.title, it.link, it.date, it.desc);
+  } catch (e) { console.log(`ニュース取得失敗 (AUTOMATON): ${e.message}`); }
+  try {
+    // doope はタグ別フィードが空のため、本体フィードから Xbox カテゴリ（XboxSX 等）の記事だけ拾う
+    const items = parseNewsRss(await fetchNewsText('https://doope.jp/feed'));
+    const keep = items.filter((it) => it.cats.some((c) => /xbox/i.test(c)) || /xbox|game ?pass/i.test(it.title));
+    for (const it of keep.slice(0, 20)) push('doope', it.title, it.link, it.date, it.desc);
+  } catch (e) { console.log(`ニュース取得失敗 (doope): ${e.message}`); }
   for (const [q, label] of [['site:trueachievements.com', 'TrueAchievements'], ['site:xboxachievements.com', 'XboxAchievements']]) {
     try {
       const url = 'https://news.google.com/rss/search?q=' + encodeURIComponent(q) + '&hl=en-US&gl=US&ceid=US:en';
