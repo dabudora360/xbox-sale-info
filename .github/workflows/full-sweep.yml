@@ -1,0 +1,48 @@
+name: Xboxセール情報 週2回総当たり
+
+# 水曜 01:00 JST = 火曜 16:00 UTC / 金曜 01:00 JST = 木曜 16:00 UTC
+# xbox.com「すべてのゲーム」全件（約17,000件）を親にアドオンを総当たりし、
+# 発見したアドオンIDを addon-universe.json に保存する（通常の自動更新が読み取って使う）。
+on:
+  schedule:
+    - cron: '0 16 * * 2,4'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sale-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: チェックアウト
+        uses: actions/checkout@v4
+
+      - name: Node セットアップ
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 全ゲーム総当たりでセール情報を取得して index.html を更新
+        run: node scripts/update.mjs
+        env:
+          ADDON_UNIVERSE: full
+
+      - name: 変更があればコミット＆プッシュ
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          for f in index.html price-history.json gp-history.json gallery.json bundles.json addon-universe.json; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
+          if git diff --cached --quiet; then
+            echo '変更なし'
+          else
+            git commit -m 'セール情報を自動更新（総当たり）'
+            git push
+          fi
