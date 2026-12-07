@@ -851,6 +851,8 @@ async function main() {
     };
     const gpSheetByTitle = new Map();
     const gpSheetByFlat = new Map();
+    const gpLeaveByTitle = new Map();
+    const gpLeaveByFlat = new Map();
     try {
       const gviz = await (await fetch('https://docs.google.com/spreadsheets/d/1kspw-4paT-eE5-mrCrc4R9tg70lH2ZTFrJOUmOtOytg/gviz/tq?tqx=out:json&gid=0')).text();
       const table = JSON.parse(gviz.replace(/^\/\*O_o\*\/\ngoogle\.visualization\.Query\.setResponse\(/, '').replace(/\);\s*$/, '')).table;
@@ -867,6 +869,18 @@ async function main() {
         if (!gpSheetByTitle.has(k1)) gpSheetByTitle.set(k1, entry);
         const k2 = k1.replace(/ /g, '');
         if (!gpSheetByFlat.has(k2)) gpSheetByFlat.set(k2, entry);
+        // リービングスーン欄（Status = Leaving Soon の行の Removed 日）も取り込む
+        const status = c[3]?.v;
+        const removedRaw = c[5]?.v;
+        if (status === 'Leaving Soon' && typeof removedRaw === 'string') {
+          const rm = removedRaw.match(/Date\((\d+),(\d+),(\d+)\)/);
+          if (rm) {
+            const removed = `${rm[1]}-${String(+rm[2] + 1).padStart(2, '0')}-${String(+rm[3]).padStart(2, '0')}`;
+            const le = { removed, year: gpSheetYear(game) };
+            if (!gpLeaveByTitle.has(k1)) gpLeaveByTitle.set(k1, le);
+            if (!gpLeaveByFlat.has(k2)) gpLeaveByFlat.set(k2, le);
+          }
+        }
       }
       console.log(`GP追加日シート: ${gpSheetByTitle.size} 件`);
     } catch (e) {
@@ -879,6 +893,13 @@ async function main() {
       if (year && hit.year && year !== hit.year) return null;
       if (isEa && hit.added < '2020-11-10') return null;
       return hit.added;
+    };
+    const gpSheetLeavingFor = (enTitle, jpTitle) => {
+      const year = gpSheetYear(enTitle) || gpSheetYear(jpTitle);
+      const hit = gpLeaveByTitle.get(gpSheetNorm(enTitle)) || gpLeaveByTitle.get(gpSheetNorm(jpTitle)) || gpLeaveByFlat.get(gpSheetNorm(enTitle).replace(/ /g, '')) || gpLeaveByFlat.get(gpSheetNorm(jpTitle).replace(/ /g, ''));
+      if (!hit) return null;
+      if (year && hit.year && year !== hit.year) return null;
+      return hit.removed;
     };
     const builtGpCat = [];
     for (const id of gpUnion) {
@@ -911,6 +932,8 @@ async function main() {
       const rt = pickRating(p);
       if (rt) item.rt = rt;
       if (leavingSet.has(id)) item.lv = 1;
+      const lvd = gpSheetLeavingFor(enTitle, lp.ProductTitle);
+      if (lvd) item.lvd = lvd;
       if (bundledIds(p).length) item.bnd = 1;
       if (pickPcOnly(p, lp.ProductTitle, enTitle)) item.pco = 1;
       if (addonParents.has(id) && (achTotals[id] || 0) > 1000) item.dlcach = 1;
