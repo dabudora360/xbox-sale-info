@@ -453,6 +453,112 @@ function jstDateOf(date) {
   return `${v.year}-${v.month}-${v.day}`;
 }
 
+// ---- XBOXニュース収集（XBOXニュースチェック用、2026-12-07 追加） ----
+// 取得元: Xbox Wire（英/日RSS）・Pure Xbox（RSS）・Windows Central（RSS、Xbox関連のみ）・
+// TrueAchievements / XboxAchievements（両サイトとも直RSSがCloudflareで弾かれるため Google News RSS 経由）・
+// Reddit r/xbox 新着（直JSON、弾かれる環境では失敗して続行）。
+// 分類: end=サーバー終了・配信終了 / ach=実績情報 / fun=面白ネタ（Reddit は原則こちら） / all=最新情報のみ。
+const NEWS_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+function newsDecodeEntities(s) {
+  return String(s || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'").replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n))
+    .replace(/&amp;/g, '&')
+    .trim();
+}
+function newsStripTags(s) {
+  return newsDecodeEntities(String(s || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+function newsTag(block, name) {
+  const m = block.match(new RegExp('<' + name + '(?:\\s[^>]*)?>([\\s\\S]*?)</' + name + '>'));
+  return m ? m[1] : '';
+}
+function parseNewsRss(xml) {
+  const items = [];
+  const blocks = xml.match(/<item>[\s\S]*?<\/item>/g) || xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
+  for (const b of blocks) {
+    let link = newsDecodeEntities(newsTag(b, 'link'));
+    if (!link) { const lm = b.match(/<link[^>]*href="([^"]+)"/); if (lm) link = lm[1]; }
+    const cats = [...b.matchAll(/<category(?:\s[^>]*)?>([\s\S]*?)<\/category>/g)].map((m) => newsStripTags(m[1]));
+    items.push({
+      title: newsStripTags(newsTag(b, 'title')),
+      link,
+      date: newsTag(b, 'pubDate') || newsTag(b, 'updated') || newsTag(b, 'published') || '',
+      desc: newsStripTags(newsTag(b, 'description') || newsTag(b, 'summary') || ''),
+      cats,
+      sourceName: newsStripTags(newsTag(b, 'source')),
+      raw: b,
+    });
+  }
+  return items;
+}
+async function fetchNewsText(url, ms = 25000) {
+  const ctl = new AbortController();
+  const to = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': NEWS_UA, Accept: 'application/rss+xml, application/json, text/html;q=0.8' }, signal: ctl.signal, redirect: 'follow' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await r.text();
+  } finally { clearTimeout(to); }
+}
+const NEWS_END_RE = /(servers?\s+(are\s+)?(shut|clos|sunset)|shutting down|server closure|delist|leaving (xbox )?game pass|removed from (xbox )?game pass|online (services|features|support).{0,30}(end|clos|discontinu)|discontinu(e|ed|ing) (the )?(online|server)|will be removed|sunset(s|ting)?\b|closes? (its|their) servers|end of service)/i;
+const NEWS_ACH_RE = /(achievement|gamerscore|\b\d{3,4}g\b)/i;
+const NEWS_FUN_RE = /(funny|weird|incredible|hilarious|meme|easter egg|speedrun|world record|glitch|talking point|what are you playing|feature:|poll)/i;
+function classifyNews(title, desc, source) {
+  const text = title + ' ' + (desc || '');
+  if (NEWS_END_RE.test(text)) return 'end';
+  if (NEWS_ACH_RE.test(title)) return 'ach';
+  if (source === 'Reddit') return 'fun';
+  if (NEWS_FUN_RE.test(title)) return 'fun';
+  return 'all';
+}
+async function fetchNewsItems() {
+  const out = [];
+  const push = (source, title, link, dateStr, desc) => {
+    if (!title || !link) return;
+    const d = new Date(dateStr);
+    if (isNaN(d)) return;
+    out.push({ t: title, u: link, s: source, d: d.toISOString(), c: classifyNews(title, desc, source), p: (desc || '').slice(0, 140) });
+  };
+  for (const url of ['https://news.xbox.com/en-us/feed/', 'https://news.xbox.com/ja-jp/feed/']) {
+    try {
+      const items = parseNewsRss(await fetchNewsText(url));
+      for (const it of items.slice(0, 20)) push('Xbox Wire', it.title, it.link, it.date, it.desc);
+    } catch (e) { console.log(`ニュース取得失敗 (Xbox Wire ${url}): ${e.message}`); }
+  }
+  try {
+    const items = parseNewsRss(await fetchNewsText('https://www.purexbox.com/feeds/news'));
+    for (const it of items.slice(0, 30)) push('Pure Xbox', it.title, it.link, it.date, it.desc);
+  } catch (e) { console.log(`ニュース取得失敗 (Pure Xbox): ${e.message}`); }
+  try {
+    const items = parseNewsRss(await fetchNewsText('https://www.windowscentral.com/rss'));
+    const keep = items.filter((it) => /xbox|game ?pass/i.test(it.title + ' ' + it.desc + ' ' + it.cats.join(' ')));
+    for (const it of keep.slice(0, 30)) push('Windows Central', it.title, it.link, it.date, it.desc);
+  } catch (e) { console.log(`ニュース取得失敗 (Windows Central): ${e.message}`); }
+  for (const [q, label] of [['site:trueachievements.com', 'TrueAchievements'], ['site:xboxachievements.com', 'XboxAchievements']]) {
+    try {
+      const url = 'https://news.google.com/rss/search?q=' + encodeURIComponent(q) + '&hl=en-US&gl=US&ceid=US:en';
+      const items = parseNewsRss(await fetchNewsText(url));
+      for (const it of items.slice(0, 40)) {
+        let title = it.title;
+        if (it.sourceName && title.endsWith(' - ' + it.sourceName)) title = title.slice(0, -(' - ' + it.sourceName).length).trim();
+        push(label, title, it.link, it.date, it.desc);
+      }
+    } catch (e) { console.log(`ニュース取得失敗 (${label}): ${e.message}`); }
+  }
+  try {
+    const j = JSON.parse(await fetchNewsText('https://www.reddit.com/r/xbox/new/.json?limit=50'));
+    const posts = (j.data?.children || []).map((c) => c.data);
+    for (const p of posts) push('Reddit', p.title, 'https://www.reddit.com' + p.permalink, new Date(p.created_utc * 1000).toISOString(), p.selftext || '');
+  } catch (e) { console.log(`ニュース取得失敗 (Reddit): ${e.message}`); }
+  const seen = new Set();
+  const dedup = out.filter((n) => { if (seen.has(n.u)) return false; seen.add(n.u); return true; });
+  const cutoff = Date.now() - 7 * 24 * 3600 * 1000;
+  return dedup.filter((n) => new Date(n.d).getTime() >= cutoff).sort((a, b) => b.d.localeCompare(a.d)).slice(0, 160);
+}
+
 async function main() {
   let html = readFileSync(INDEX, 'utf8');
   const itemsSpan = extractArray(html, 'var ITEMS =');
@@ -469,6 +575,8 @@ async function main() {
   try { oldGpSoon = JSON.parse(extractArray(html, 'var GP_SOON =').text); } catch { oldGpSoon = []; }
   let oldUbipItems = [];
   try { oldUbipItems = JSON.parse(extractArray(html, 'var ITEMS_UBIP =').text); } catch { oldUbipItems = []; }
+  let oldNewsItems = [];
+  try { oldNewsItems = JSON.parse(extractArray(html, 'var NEWS_ITEMS =').text); } catch { oldNewsItems = []; }
   let oldUsCov = [0, 0, 0];
   const covM = html.match(/var US_COV = \[([\d,\s]*)\];/);
   if (covM) oldUsCov = covM[1].split(',').map((v) => Number(v.trim()) || 0);
@@ -1045,6 +1153,14 @@ async function main() {
     console.log(`PC専用分離: ${pcItems.length} 件`);
   }
 
+  // XBOXニュース収集（失敗・少量時は前回分を維持）
+  let newsItems = oldNewsItems;
+  try {
+    const fetchedNews = await fetchNewsItems();
+    if (fetchedNews.length >= 5) { newsItems = fetchedNews; console.log(`ニュース: ${fetchedNews.length} 件`); }
+    else console.log(`ニュース取得が ${fetchedNews.length} 件と少ないため前回分を維持します`);
+  } catch (e) { console.log(`ニュース取得に失敗（前回分を維持）: ${e.message}`); }
+
   // PREV_IDS ← 差し替え前の ITEMS のID一覧
   const prevSpan = extractArray(html, 'var PREV_IDS =');
   html = html.slice(0, prevSpan.open) + JSON.stringify(oldIds) + html.slice(prevSpan.close + 1);
@@ -1075,6 +1191,10 @@ async function main() {
     const spanUbip = extractArray(html, 'var ITEMS_UBIP =');
     html = html.slice(0, spanUbip.open) + JSON.stringify(ubipItems ?? oldUbipItems) + html.slice(spanUbip.close + 1);
   } catch { console.log('ITEMS_UBIP の埋め込み先がありません'); }
+  try {
+    const spanNews = extractArray(html, 'var NEWS_ITEMS =');
+    html = html.slice(0, spanNews.open) + JSON.stringify(newsItems) + html.slice(spanNews.close + 1);
+  } catch { console.log('NEWS_ITEMS の埋め込み先がありません'); }
 
   // 新着メモの「前回リスト」表記 ← いま差し替えた版の日時と件数（タイムスタンプ一括置換より先に退避）
   html = html.replace(/(<span id="prevTs">)[^<]*(<\/span>)/, `$1@@OLDTS@@$2`);
