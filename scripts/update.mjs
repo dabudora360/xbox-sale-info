@@ -356,6 +356,56 @@ async function fetchAddonIds(parentIds, locale = 'ja-JP', market = 'JP') {
   return { found, parentsWithAddons };
 }
 
+// ---- 総当たり用: xbox.com「すべてのゲーム」ブラウズ全件の商品ID ----
+// ブラウズページは ChannelId なし（fetchBrowseAll）で全カタログ（約17,000件）を返す。
+// 週2回の総当たり実行（ADDON_UNIVERSE=full）でのみ使い、親ゲームの母集団に加える。
+async function fetchBrowseAllIds() {
+  // 並列化のため encodedCT を偽造して飛ばし読みすると約12%を取りこぼす（実測）のを確認済み。
+  // 確実に全件そろう逐次ページング（返却された encodedCT をそのまま渡す）を使う。
+  const ids = new Set();
+  const key = 'BROWSE_CHANNELID=_FILTERS=';
+  let ct = null;
+  for (let page = 0; page < 1200; page++) {
+    let ch = null;
+    for (let t = 0; t < 3 && !ch; t++) {
+      try {
+        const res = await fetchRetry(`${CHANNEL_URL}?locale=ja-JP`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'X-MS-API-Version': '1.1',
+            'MS-CV': 'q8vT2kLm9xR4sN6p.0',
+            'x-xbl-client-name': 'xbox.com',
+            'x-xbl-client-type': 'web',
+            'X-XBL-Contract-Version': '3',
+            'x-xbl-market': 'JP',
+            Origin: 'https://www.xbox.com',
+            Referer: 'https://www.xbox.com/ja-JP/games/browse',
+            'User-Agent': UA['User-Agent'],
+          },
+          body: JSON.stringify({ ChannelId: null, Filters: null, ReturnFilters: false, ChannelKeyToBeUsedInResponse: key, EncodedCT: ct }),
+        });
+        const data = await res.json();
+        ch = data?.channels?.[key] || null;
+      } catch { /* 応答が欠ける場合は再試行する */ }
+      if (!ch) await sleep(500 * (t + 1));
+    }
+    if (!ch) break;
+    for (const p of ch.products || []) {
+      const id = String(p.productId || '').toUpperCase();
+      if (id) ids.add(id);
+    }
+    if (page % 200 === 199) console.log(`ブラウズ全件取得中: ${ids.size} 件`);
+    ct = ch.encodedCT || null;
+    if (!ct) break;
+    let dec;
+    try { dec = JSON.parse(Buffer.from(ct, 'base64').toString('utf8')); } catch { break; }
+    if (!dec.HasMore) break;
+  }
+  return ids;
+}
+
 // ---- Game Pass 収録タイトル（公式カタログのリスト群） ----
 const GP_SIGLS = [
   'f6f1f99f-9b49-4ccd-b3bf-4d9767a77f5e', // コンソール全タイトル
@@ -627,6 +677,9 @@ async function main() {
   // 実績データ（ta-extras.json があればマージする）
   let extras = {};
   try { extras = JSON.parse(readFileSync(join(ROOT, 'ta-extras.json'), 'utf8')); } catch { extras = {}; }
+  // 週2回の総当たりで発見済みのアドオンID（通常実行では読み取り専用で和集合に入れる）
+  let universeAddons = new Set();
+  try { universeAddons = new Set(JSON.parse(readFileSync(join(ROOT, 'addon-universe.json'), 'utf8')).map((x) => String(x).toUpperCase())); } catch { universeAddons = new Set(); }
   const gpSet = await fetchGamePassIds();
   console.log(`Game Pass収録リスト ${gpSet.size} 件`);
 
@@ -639,6 +692,13 @@ async function main() {
       const parentSet = new Set(ids);
       for (const g of gpSet) parentSet.add(g);
       for (const k of Object.keys(extras)) parentSet.add(k.toUpperCase());
+      if (process.env.ADDON_UNIVERSE === 'full') {
+        try {
+          const allIds = await fetchBrowseAllIds();
+          for (const g of allIds) parentSet.add(g);
+          console.log(`総当たり: ブラウズ全件 ${allIds.size} 件を親に追加`);
+        } catch (e) { console.log(`総当たり: ブラウズ全件の取得に失敗（通常の親で継続）: ${e.message}`); }
+      }
       let parentIds = [...parentSet];
       if (process.env.ADDON_PARENTS_LIMIT) parentIds = parentIds.slice(0, Number(process.env.ADDON_PARENTS_LIMIT));
       const addonRes = await fetchAddonIds(parentIds);
@@ -651,6 +711,20 @@ async function main() {
         if (!idSet.has(a)) { idSet.add(a); ids.push(a); addedAddon++; }
       }
       console.log(`DLC発見: 親 ${parentIds.length} 件 / アドオン ${addonIds.size} 件 / ID新規追加 ${addedAddon} 件`);
+      if (universeAddons.size) {
+        let addedUni = 0;
+        for (const a of universeAddons) {
+          addonSet.add(a);
+          if (!idSet.has(a)) { idSet.add(a); ids.push(a); addedUni++; }
+        }
+        console.log(`総当たり発見済みアドオン: ${universeAddons.size} 件 / ID新規追加 ${addedUni} 件`);
+      }
+      if (process.env.ADDON_UNIVERSE === 'full') {
+        const merged = new Set([...addonIds, ...universeAddons]);
+        writeFileSync(join(ROOT, 'addon-universe.json'), JSON.stringify([...merged]));
+        universeAddons = merged;
+        console.log(`総当たり: addon-universe.json に ${merged.size} 件を保存`);
+      }
     } catch (e) {
       console.log(`DLC発見に失敗（ゲームのみで継続）: ${e.message}`);
     }
@@ -786,6 +860,15 @@ async function main() {
       } catch (e) {
         console.log(`US: DLC発見に失敗（ゲームのみで継続）: ${e.message}`);
       }
+    }
+    if (universeAddons.size) {
+      const usIdSet1 = new Set(us.ids);
+      let addedUniUs = 0;
+      for (const a of universeAddons) {
+        usAddonSet.add(a);
+        if (!usIdSet1.has(a)) { usIdSet1.add(a); us.ids.push(a); addedUniUs++; }
+      }
+      console.log(`US: 総当たり発見済みアドオン: ${universeAddons.size} 件 / ID新規追加 ${addedUniUs} 件`);
     }
     const usCat = await fetchCatalog(us.ids, 'en-US', 'US');
     const built = [];
