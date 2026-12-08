@@ -1499,7 +1499,12 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
   try {
     const spanGpUs = extractArray(html, 'var ITEMS_GPUS =');
     html = html.slice(0, spanGpUs.open) + JSON.stringify(gpUsItems ?? oldGpUsItems) + html.slice(spanGpUs.close + 1);
-  } catch { console.log('ITEMS_GPUS の埋め込み先がありません'); }
+  } catch (e) {
+    console.log('ITEMS_GPUS の埋め込みに失敗 (' + e.message + ')。GP_SOON の前に挿入します');
+    const anchor = html.indexOf('var GP_SOON =');
+    if (anchor >= 0) html = html.slice(0, anchor) + 'var ITEMS_GPUS = ' + JSON.stringify(gpUsItems ?? oldGpUsItems) + ';\n      ' + html.slice(anchor);
+    else console.log('ITEMS_GPUS の挿入先もありません');
+  }
   try {
     const spanGpSoon = extractArray(html, 'var GP_SOON =');
     html = html.slice(0, spanGpSoon.open) + JSON.stringify(gpSoonItems ?? oldGpSoon) + html.slice(spanGpSoon.close + 1);
