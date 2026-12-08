@@ -496,6 +496,7 @@
       }
       var JP_SET = {};
       ITEMS.forEach(function (it) { JP_SET[it.id] = true; });
+      ITEMS_PC.forEach(function (it) { JP_SET[it.id] = true; });
       var JP_COV = [0, 0, 0];
       (function () {
         var t = document.getElementById("covTotal"), d = document.getElementById("covDropped"), k = document.getElementById("covKept");
