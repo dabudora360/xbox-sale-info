@@ -38,5 +38,16 @@ jobs:
             echo '変更なし'
           else
             git commit -m 'セール情報を自動更新'
-            git push
+            for i in 1 2 3; do
+              if git push; then
+                break
+              fi
+              if [ "$i" = "3" ]; then
+                echo 'プッシュに3回失敗しました'
+                exit 1
+              fi
+              echo "プッシュが競合しました。リモートの変更を取り込んで再試行します ($i/3)"
+              git pull --rebase origin main
+              sleep 10
+            done
           fi
