@@ -11,6 +11,9 @@ on:
 permissions:
   contents: write
 
+env:
+  NODE_OPTIONS: '--max-old-space-size=4096'
+
 concurrency:
   group: sale-update
   cancel-in-progress: false
