@@ -1081,6 +1081,7 @@ async function main() {
   // 失敗してもセール側を止めない。失敗時や掲載が異常に少ない回は前回分を維持する。
   let gpCatItems = null;
   let gpSoonItems = null;
+  let gpUsItems = null;
   try {
     const plans = await fetchGamePassPlans();
     const leavingSet = await fetchSiglUnion(GP_LEAVING_SIGLS);
@@ -1246,7 +1247,6 @@ async function main() {
     // ---- GP 海外だけ（US sigl カタログ − JP カタログ。US専用タイトル） ----
     // タイトルは US カタログ基準（日本語タイトルがあればそれも付ける）。GPカードは価格を
     // 表示しないため価格は持たない。追加日はシート照合→無ければ当日。ストアURLは US 版。
-    let gpUsItems = null;
     try {
       const usPlans = await fetchGamePassPlans('US', 'en-us');
       const usOnlyIds = [...usPlans.ult].filter((id) => !plans.ult.has(id));
