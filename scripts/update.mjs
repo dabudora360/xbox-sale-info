@@ -507,7 +507,7 @@ function jstDateOf(date) {
 // ---- XBOXニュース収集（XBOXニュースチェック用、2026-12-07 追加 / 2026-12-10 第1回拡張） ----
 // 取得元: Xbox Wire（英/日RSS）・Pure Xbox（RSS）・Windows Central（RSS、Xbox関連のみ）・
 // TrueAchievements / XboxAchievements（両サイトとも直RSSがCloudflareで弾かれるため Google News RSS 経由）・
-// IGN Japan（feed.xml、Xbox関連のみ）・IGN US（全記事RSS、Xbox関連のみ）・4Gamer（RDF、Xbox関連のみ）・
+// IGN Japan（feed.xml、Xbox関連のみ）・IGN US（直RSSは Actions から 403 のため Google News RSS 経由）・4Gamer（RDF、Xbox関連のみ）・
 // ファミ通（直RSSがないため Google News RSS 経由、site:famitsu.com Xbox）・GAME Watch（RDF、Xbox関連のみ）・
 // AUTOMATON（Xboxカテゴリのみ）・doope（Xboxカテゴリのみ、Actions からは 0 件）・
 // Reddit r/xbox 新着（直JSON、弾かれる環境では失敗して続行）。
@@ -522,11 +522,16 @@ function newsDecodeEntities(s) {
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
     .replace(/&#0?39;/g, "'").replace(/&apos;/g, "'")
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n))
+    .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
     .trim();
 }
 function newsStripTags(s) {
-  return newsDecodeEntities(String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+  let t = String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+  // description にエスケープされた HTML（&lt;img ...&gt; 等）が入るため、デコード→タグ除去を繰り返す。
+  // タグ除去を先にやると &lt;img ...&gt; がデコード後に生タグとして残ってしまう。
+  for (let i = 0; i < 3; i++) t = newsDecodeEntities(t).replace(/<[^>]+>/g, ' ');
+  return t.replace(/\s+/g, ' ').trim();
 }
 function newsTag(block, name) {
   const m = block.match(new RegExp('<' + name + '(?:\\s[^>]*)?>([\\s\\S]*?)</' + name + '>'));
@@ -626,12 +631,6 @@ async function fetchNewsItems() {
     for (const it of keep.slice(0, 40)) push('IGN Japan', it.title, it.link, it.date, it.desc, it.img);
   } catch (e) { console.log(`ニュース取得失敗 (IGN Japan): ${e.message}`); }
   try {
-    // IGN US は全記事フィード（最新20件）、キーワードで Xbox 関連のみ
-    const items = parseNewsRss(await fetchNewsText('https://www.ign.com/rss/articles/feed'));
-    const keep = items.filter((it) => /xbox|game ?pass/i.test(it.title + ' ' + it.desc));
-    for (const it of keep.slice(0, 20)) push('IGN US', it.title, it.link, it.date, it.desc, it.img);
-  } catch (e) { console.log(`ニュース取得失敗 (IGN US): ${e.message}`); }
-  try {
     // 4Gamer は RDF 形式、キーワードで Xbox 関連のみ
     const items = parseNewsRss(await fetchNewsText('https://www.4gamer.net/rss/index.xml'));
     const keep = items.filter((it) => /xbox|エックスボックス|game ?pass/i.test(it.title + ' ' + it.desc));
@@ -655,7 +654,7 @@ async function fetchNewsItems() {
     const keep = items.filter((it) => it.cats.some((c) => /xbox/i.test(c)) || /xbox|game ?pass/i.test(it.title));
     for (const it of keep.slice(0, 20)) push('doope', it.title, it.link, it.date, it.desc, it.img);
   } catch (e) { console.log(`ニュース取得失敗 (doope): ${e.message}`); }
-  for (const [q, label, hl, gl, ceid] of [['site:trueachievements.com', 'TrueAchievements', 'en-US', 'US', 'US:en'], ['site:xboxachievements.com', 'XboxAchievements', 'en-US', 'US', 'US:en'], ['site:famitsu.com Xbox', 'ファミ通', 'ja', 'JP', 'JP:ja']]) {
+  for (const [q, label, hl, gl, ceid] of [['site:trueachievements.com', 'TrueAchievements', 'en-US', 'US', 'US:en'], ['site:xboxachievements.com', 'XboxAchievements', 'en-US', 'US', 'US:en'], ['site:famitsu.com Xbox', 'ファミ通', 'ja', 'JP', 'JP:ja'], ['site:ign.com Xbox', 'IGN US', 'en-US', 'US', 'US:en']]) {
     try {
       const url = 'https://news.google.com/rss/search?q=' + encodeURIComponent(q) + '&hl=' + hl + '&gl=' + gl + '&ceid=' + ceid;
       const items = parseNewsRss(await fetchNewsText(url));
