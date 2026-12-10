@@ -507,7 +507,7 @@ function jstDateOf(date) {
 // ---- XBOXニュース収集（XBOXニュースチェック用、2026-12-07 追加 / 2026-12-10 第1回拡張） ----
 // 取得元: Xbox Wire（英/日RSS）・Pure Xbox（RSS）・Windows Central（RSS、Xbox関連のみ）・
 // TrueAchievements / XboxAchievements（両サイトとも直RSSがCloudflareで弾かれるため Google News RSS 経由）・
-// IGN Japan（feed.xml、Xbox関連のみ）・IGN US（直RSSは Actions から 403 のため Google News RSS 経由）・4Gamer（RDF、Xbox関連のみ）・
+// IGN Japan（feed.xml、Xbox関連のみ）・IGN（直RSSは Actions から 403 のため Google News RSS 経由）・4Gamer（RDF、Xbox関連のみ）・
 // ファミ通（直RSSがないため Google News RSS 経由、site:famitsu.com Xbox）・GAME Watch（RDF、Xbox関連のみ）・
 // AUTOMATON（Xboxカテゴリのみ）・doope（Xboxカテゴリのみ、Actions からは 0 件）・
 // Reddit r/xbox 新着（直JSON、弾かれる環境では失敗して続行）。
@@ -667,13 +667,15 @@ async function fetchNewsItems() {
     const keep = items.filter((it) => it.cats.some((c) => /xbox/i.test(c)) || /xbox|game ?pass/i.test(it.title));
     for (const it of keep.slice(0, 20)) push('doope', it.title, it.link, it.date, it.desc, it.img);
   } catch (e) { console.log(`ニュース取得失敗 (doope): ${e.message}`); }
-  for (const [q, label, hl, gl, ceid] of [['site:trueachievements.com', 'TrueAchievements', 'en-US', 'US', 'US:en'], ['site:xboxachievements.com', 'XboxAchievements', 'en-US', 'US', 'US:en'], ['site:famitsu.com Xbox', 'ファミ通', 'ja', 'JP', 'JP:ja'], ['site:ign.com Xbox', 'IGN US', 'en-US', 'US', 'US:en']]) {
+  for (const [q, label, hl, gl, ceid, revOnly] of [['site:trueachievements.com', 'TrueAchievements', 'en-US', 'US', 'US:en'], ['site:xboxachievements.com', 'XboxAchievements', 'en-US', 'US', 'US:en'], ['site:famitsu.com Xbox', 'ファミ通', 'ja', 'JP', 'JP:ja'], ['site:ign.com Xbox', 'IGN', 'en-US', 'US', 'US:en'], ['site:ign.com/articles Xbox review', 'IGN', 'en-US', 'US', 'US:en', true]]) {
     try {
       const url = 'https://news.google.com/rss/search?q=' + encodeURIComponent(q) + '&hl=' + hl + '&gl=' + gl + '&ceid=' + ceid;
       const items = parseNewsRss(await fetchNewsText(url));
-      for (const it of items.slice(0, 40)) {
+      for (const it of items.slice(0, revOnly ? 100 : 40)) {
         let title = it.title;
         if (it.sourceName && title.endsWith(' - ' + it.sourceName)) title = title.slice(0, -(' - ' + it.sourceName).length).trim();
+        // IGN レビュー用クエリはレビュー記事だけ採用する（それ以外は通常クエリと重複するため）
+        if (revOnly && !NEWS_REV_RE.test(title)) continue;
         push(label, title, it.link, it.date, it.desc, it.img);
       }
     } catch (e) { console.log(`ニュース取得失敗 (${label}): ${e.message}`); }
