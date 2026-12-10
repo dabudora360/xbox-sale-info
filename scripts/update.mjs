@@ -585,11 +585,24 @@ const NEWS_END_JA_RE = /(配信終了|サービス終了|サーバー終了|サ�
 const NEWS_ACH_RE = /(achievement|gamerscore|\b\d{3,4}g\b)/i;
 const NEWS_ACH_JA_RE = /実績/;
 const NEWS_FUN_RE = /(funny|weird|incredible|hilarious|meme|easter egg|speedrun|world record|glitch|talking point|what are you playing|feature:|poll)/i;
+// 第2回：新カテゴリ rev / free / upd / feat / jp（既存 end/ach/Reddit の判定は変えない）
+const NEWS_REV_RE = /(review|レビュー|クロスレビュー|verdict)/i;
+const NEWS_FREE_RE = /(free play|フリープレイ|無料(プレイ|配布|体験|トライアル|で遊べる)|free weekend|週末無料|free to play|games with gold)/i;
+const NEWS_UPD_RE = /(patch|パッチノート|アップデート|update|hotfix|シーズン|season \d|バージョンアップ)/i;
+const NEWS_FEAT_RE = /(interview|インタビュー|特集|開発秘話|コラム|behind the scenes|deep dive|開発者)/i;
+const NEWS_JP_RE = /(国内発売|日本発売|日本で発売|国内版|日本上陸|発売日決定)/;
+const NEWS_JP_REL_RE = /(発売決定|発売日)/;
 function classifyNews(title, desc, source) {
   const text = title + ' ' + (desc || '');
   if (NEWS_END_RE.test(text) || NEWS_END_JA_RE.test(text)) return 'end';
   if (NEWS_ACH_RE.test(title) || NEWS_ACH_JA_RE.test(title)) return 'ach';
   if (source === 'Reddit') return 'fun';
+  if (NEWS_REV_RE.test(title)) return 'rev';
+  if (NEWS_FREE_RE.test(title)) return 'free';
+  if (NEWS_UPD_RE.test(title)) return 'upd';
+  if (NEWS_FEAT_RE.test(title)) return 'feat';
+  if (NEWS_JP_RE.test(title)) return 'jp';
+  if (NEWS_JP_SOURCES.has(source) && NEWS_JP_REL_RE.test(title)) return 'jp';
   if (NEWS_FUN_RE.test(title)) return 'fun';
   return 'all';
 }
@@ -692,6 +705,39 @@ async function fetchNewsItems() {
   return grouped.slice(0, 400);
 }
 
+// 第2回：YouTube 公式チャンネル（Xbox / Xbox Japan）の RSS から最新動画を取得する。
+// チャンネルIDは 2026-12-10 にライブブラウザで実在確認済み（Xbox=UCjBp_7RuDBUYbd1LegWEJ8g、Xbox Japan=UCOyaNsdlvtootOaPFxQebtw）。
+const YT_CHANNELS = [['UCjBp_7RuDBUYbd1LegWEJ8g', 'Xbox'], ['UCOyaNsdlvtootOaPFxQebtw', 'Xbox Japan']];
+async function fetchTrailers() {
+  const out = [];
+  for (const [cid, label] of YT_CHANNELS) {
+    try {
+      const items = parseNewsRss(await fetchNewsText('https://www.youtube.com/feeds/videos.xml?channel_id=' + cid));
+      for (const it of items.slice(0, 20)) {
+        const vid = newsTag(it.raw, 'yt:videoId') || (it.link.match(/[?&]v=([^&]+)/) || [])[1] || '';
+        if (!vid) continue;
+        const d = new Date(it.date);
+        if (isNaN(d)) continue;
+        out.push({ t: it.title, v: vid, d: d.toISOString(), s: label, i: it.img || ('https://i.ytimg.com/vi/' + vid + '/hqdefault.jpg') });
+      }
+    } catch (e) { console.log(`予告編取得失敗 (${label}): ${e.message}`); }
+  }
+  const cutoff = Date.now() - 30 * 24 * 3600 * 1000;
+  const seen = new Set();
+  return out.filter((n) => { if (seen.has(n.v)) return false; seen.add(n.v); return new Date(n.d).getTime() >= cutoff; })
+    .sort((a, b) => b.d.localeCompare(a.d)).slice(0, 40);
+}
+function embedTrailerItems(html, trailers) {
+  try {
+    const span = extractArray(html, 'var TRAILER_ITEMS =');
+    return html.slice(0, span.open) + JSON.stringify(trailers) + html.slice(span.close + 1);
+  } catch {
+    const anchor = html.indexOf('var NEWS_ITEMS =');
+    if (anchor < 0) { console.log('TRAILER_ITEMS の埋め込み先がありません'); return html; }
+    return html.slice(0, anchor) + 'var TRAILER_ITEMS = ' + JSON.stringify(trailers) + ';\n      ' + html.slice(anchor);
+  }
+}
+
 async function main() {
   let html = readFileSync(INDEX, 'utf8');
   const itemsSpan = extractArray(html, 'var ITEMS =');
@@ -714,6 +760,8 @@ async function main() {
   try { oldUbipItems = JSON.parse(extractArray(html, 'var ITEMS_UBIP =').text); } catch { oldUbipItems = []; }
   let oldNewsItems = [];
   try { oldNewsItems = JSON.parse(extractArray(html, 'var NEWS_ITEMS =').text); } catch { oldNewsItems = []; }
+  let oldTrailers = [];
+  try { oldTrailers = JSON.parse(extractArray(html, 'var TRAILER_ITEMS =').text); } catch { oldTrailers = []; }
   // ニュース専用モード（NEWS_ONLY=1）：NEWS_ITEMS だけ再取得して差し替え、セール本体・日時・件数には触らない
   if (process.env.NEWS_ONLY === '1') {
     let newsItems = oldNewsItems;
@@ -726,6 +774,12 @@ async function main() {
       const spanNews = extractArray(html, 'var NEWS_ITEMS =');
       html = html.slice(0, spanNews.open) + JSON.stringify(newsItems) + html.slice(spanNews.close + 1);
     } catch { console.log('NEWS_ITEMS の埋め込み先がありません'); }
+    // 予告編（TRAILER_ITEMS）もニュース専用ワークフローの更新対象にする
+    try {
+      const fetchedTrailers = await fetchTrailers();
+      if (fetchedTrailers.length >= 1) { html = embedTrailerItems(html, fetchedTrailers); console.log(`予告編: ${fetchedTrailers.length} 件`); }
+      else console.log('予告編取得が 0 件のため前回分を維持します');
+    } catch (e) { console.log(`予告編取得に失敗（前回分を維持）: ${e.message}`); }
     writeFileSync(INDEX, html);
     console.log(`ニュース専用更新完了: ${newsItems.length} 件`);
     return;
@@ -1601,6 +1655,12 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
     const spanNews = extractArray(html, 'var NEWS_ITEMS =');
     html = html.slice(0, spanNews.open) + JSON.stringify(newsItems) + html.slice(spanNews.close + 1);
   } catch { console.log('NEWS_ITEMS の埋め込み先がありません'); }
+  // 予告編（TRAILER_ITEMS）も毎回更新する（失敗・0件時は前回分を維持）
+  try {
+    const fetchedTrailers = await fetchTrailers();
+    if (fetchedTrailers.length >= 1) { html = embedTrailerItems(html, fetchedTrailers); console.log(`予告編: ${fetchedTrailers.length} 件`); }
+    else console.log('予告編取得が 0 件のため前回分を維持します');
+  } catch (e) { console.log(`予告編取得に失敗（前回分を維持）: ${e.message}`); }
 
   // 新着メモの「前回リスト」表記 ← いま差し替えた版の日時と件数（タイムスタンプ一括置換より先に退避）
   html = html.replace(/(<span id="prevTs">)[^<]*(<\/span>)/, `$1@@OLDTS@@$2`);
