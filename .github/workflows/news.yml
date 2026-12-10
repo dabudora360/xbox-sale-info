@@ -1,0 +1,58 @@
+name: XBOXニュースチェック 毎時更新
+
+# 毎時1回（UTC毎時0分 = JST毎時0分）、ニュース（NEWS_ITEMS）だけを再取得して index.html に差し替える。
+# セール本体の更新（09:30/10:30/19:30 JST）は update.yml のまま。すべて GitHub Actions 内で完結し、Muse トークンは使わない。
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  NODE_OPTIONS: '--max-old-space-size=4096'
+
+concurrency:
+  group: sale-update
+  cancel-in-progress: false
+
+jobs:
+  news:
+    runs-on: ubuntu-latest
+    steps:
+      - name: チェックアウト
+        uses: actions/checkout@v4
+
+      - name: Node セットアップ
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: ニュースだけ取得して index.html を更新
+        run: node scripts/update.mjs
+        env:
+          NEWS_ONLY: '1'
+
+      - name: 変更があればコミット＆プッシュ
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add index.html
+          if git diff --cached --quiet; then
+            echo '変更なし'
+          else
+            git commit -m 'ニュースを自動更新'
+            for i in 1 2 3; do
+              if git push; then
+                break
+              fi
+              if [ "$i" = "3" ]; then
+                echo 'プッシュに3回失敗しました'
+                exit 1
+              fi
+              echo "プッシュが競合しました。リモートの変更を取り込んで再試行します ($i/3)"
+              git pull --rebase origin main
+              sleep 10
+            done
+          fi
