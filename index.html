@@ -308,6 +308,7 @@
       .galbox img { width: 100%; height: auto; border-radius: 8px; display: block; background: var(--surface-2, #222); }
       .achrow { display: flex; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 12.5px; line-height: 1.5; }
       .achg { flex: 0 0 44px; font-weight: 700; color: var(--ink); text-align: right; }
+      .achi { flex: 0 0 44px; width: 44px; height: 44px; object-fit: cover; border-radius: 6px; background: var(--line); }
       .achn { color: var(--ink); }
       .achd { display: block; color: var(--ink-2); font-size: 11.5px; }
       .mclose { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font-size: 15px; line-height: 1; cursor: pointer; padding: 0; }
@@ -910,39 +911,23 @@
       mback.addEventListener("click", function (e) { if (e.target === mback) closeModal(); });
       document.getElementById("mclose").addEventListener("click", closeModal);
       document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !mback.hidden) closeModal(); });
-      var ACHL = null;
-      var ACHN = {};
-      function applyAch(j) {
-        ACHL = j || {};
-        ACHN = {};
-        Object.keys(ACHL).forEach(function (id) {
-          var e = ACHL[id];
-          if (e && e.list && e.list.length) {
-            var g = 0;
-            e.list.forEach(function (a) { g += a[1] || 0; });
-            ACHN[id] = [e.list.length, g];
-          }
-        });
-        var cov = document.getElementById("taCov");
-        if (cov && typeof ITEMS !== "undefined") {
-          var c = 0;
-          ITEMS.forEach(function (it) { if (ACHN[it.id] || it.x) c++; });
-          cov.textContent = c.toLocaleString("en-US");
-        }
-        if (typeof render === "function") render();
-      }
+      var ACHC = {};
       function loadAchList(box, id) {
-        function render() {
-          var e = ACHL && ACHL[id];
+        function render(e) {
           if (!e || !e.list || !e.list.length) { box.innerHTML = '<div class="taline"><span>実績一覧は未収集です</span></div>'; return; }
           var tot = e.list.reduce(function (s2, a) { return s2 + a[1]; }, 0);
           var h = '<div class="taline"><span>全' + e.list.length + '件 ・ 合計 ' + tot.toLocaleString("ja-JP") + 'G</span></div>';
-          h += e.list.map(function (a) { return '<div class="achrow"><span class="achg">' + a[1] + 'G</span><span class="achn">' + escapeHTML(a[0]) + (a[2] ? '<span class="achd">' + escapeHTML(a[2]) + '</span>' : '') + '</span></div>'; }).join("");
+          h += e.list.map(function (a) {
+            var icon = a[3] ? '<img class="achi" loading="lazy" alt="" src="https://images-eds-ssl.xboxlive.com/image?url=' + encodeURIComponent(a[3]) + '&w=128&h=128&format=jpg">' : '';
+            return '<div class="achrow">' + icon + '<span class="achg">' + a[1] + 'G</span><span class="achn">' + escapeHTML(a[0]) + (a[2] ? '<span class="achd">' + escapeHTML(a[2]) + '</span>' : '') + '</span></div>';
+          }).join("");
           box.innerHTML = h;
         }
-        if (ACHL) { render(); return; }
+        if (ACHC[id]) { render(ACHC[id]); return; }
         box.innerHTML = '<div class="taline"><span>読み込み中…</span></div>';
-        fetch("ach-lists.json").then(function (r) { return r.json(); }).then(function (j) { applyAch(j); render(); }).catch(function () { box.innerHTML = '<div class="taline"><span>読み込めませんでした</span></div>'; });
+        fetch("ach/" + id + ".json").then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+          .then(function (j) { ACHC[id] = j || {}; render(ACHC[id]); })
+          .catch(function () { box.innerHTML = '<div class="taline"><span>実績一覧は未収集です</span></div>'; });
       }
       var GAL = null;
       function loadGallery(box, id) {
@@ -957,7 +942,6 @@
       }
       var BNDL = null;
       fetch("bundles.json").then(function (r) { return r.json(); }).then(function (j) { BNDL = j || {}; if (typeof render === "function") render(); }).catch(function () {});
-      fetch("ach-lists.json").then(function (r) { return r.json(); }).then(function (j) { if (!ACHL) applyAch(j); }).catch(function () {});
       document.addEventListener("click", function (e) {
         var ob = e.target.closest("[data-open]");
         if (ob && !e.target.closest("[data-unpin]")) { openModal(ob.getAttribute("data-open")); return; }
@@ -1012,7 +996,7 @@
       function taRatio(it) {
         var x = it.x;
         if (!x || x[7] == null) return null;
-        var ac = (typeof ACHN !== "undefined" && ACHN) ? ACHN[it.id] : null;
+        var ac = it.ac || null;
         var gg = ac ? ac[1] : x[1];
         if (!gg || gg <= 0) return null;
         return x[7] / gg;
@@ -1141,7 +1125,7 @@
         return s;
       }
       function taLine(it, withScore) {
-        var ac = (typeof ACHN !== "undefined" && ACHN) ? ACHN[it.id] : null;
+        var ac = it.ac || null;
         var x = it.x || null;
         if (!ac && !x) return "";
         var nn = ac ? ac[0] : x[0];
