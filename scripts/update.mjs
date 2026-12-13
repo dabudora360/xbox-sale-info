@@ -3,7 +3,7 @@
 // 2. DisplayCatalog API で価格・定価・開始/終了日時・日英タイトル・表紙を補完
 // 3. index.html の ITEMS / PREV_IDS / 日時・件数・出典表記を差し替える
 // 4. 価格履歴（price-history.json）に今日の価格を記録し、グラフ用データを index.html へ埋め込む
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -1883,6 +1883,53 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
     if (fetchedNews.length >= 5) { newsItems = fetchedNews; console.log(`ニュース: ${fetchedNews.length} 件`); }
     else console.log(`ニュース取得が ${fetchedNews.length} 件と少ないため前回分を維持します`);
   } catch (e) { console.log(`ニュース取得に失敗（前回分を維持）: ${e.message}`); }
+
+  // 実績一覧の分割生成（2026-12-13 実績アート対応）:
+  // ach-lists.json（収集側の正本、アイコントークン込みで約25MB）はページに丸ごと読ませず、
+  // ゲームごとの ach/<productId>.json に分割してモーダルを開いた時だけ取得させる。
+  // カードの実績数/G表示は各アイテムへ ac: [実績数, 合計G] として埋め込む。
+  // NEWS_ONLY 実行はここへ到達する前に return するので生成しない。
+  try {
+    const achLists = JSON.parse(readFileSync(join(ROOT, 'ach-lists.json'), 'utf8'));
+    const achDir = join(ROOT, 'ach');
+    mkdirSync(achDir, { recursive: true });
+    const achCount = {};
+    let achFiles = 0;
+    for (const [pid, entry] of Object.entries(achLists)) {
+      const list = entry && Array.isArray(entry.list) ? entry.list : [];
+      if (list.length) {
+        let g = 0;
+        for (const a of list) g += a[1] || 0;
+        achCount[pid] = [list.length, g];
+      }
+      if (/^[0-9A-Za-z]{12}$/.test(pid)) {
+        writeFileSync(join(achDir, pid + '.json'), JSON.stringify({ list }));
+        achFiles++;
+      }
+    }
+    // 正本から消えたゲームの分割ファイルは残さない
+    for (const f of readdirSync(achDir)) {
+      if (f.endsWith('.json') && !Object.prototype.hasOwnProperty.call(achLists, f.slice(0, -5))) {
+        unlinkSync(join(achDir, f));
+      }
+    }
+    const applyAc = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (const it of arr) {
+        if (it && achCount[it.id]) it.ac = achCount[it.id];
+        else if (it) delete it.ac;
+      }
+    };
+    [jpItems, pcItems, usItems, oldUsItems, gpItems, oldGpItems, fpdItems, oldFpdItems,
+     gpUsDealItems, oldGpUsDealItems, fpdUsItems, oldFpdUsItems, freeItems, oldFreeItems,
+     freeUsItems, oldFreeUsItems, gpCatItems, oldGpCatItems, gpUsItems, oldGpUsItems,
+     gpSoonItems, oldGpSoon, ubipItems, oldUbipItems].forEach(applyAc);
+    // taCov は従来クライアント表示（JP掲載分のうち公式リスト or TAデータがある件数）に合わせる
+    taCount = jpItems.filter((it) => it.ac || it.x).length;
+    console.log(`実績一覧分割: ach/ に ${achFiles} ファイル生成 / 実績数埋め込み ${Object.keys(achCount).length} ゲーム`);
+  } catch (e) {
+    console.log(`実績一覧の分割生成に失敗（セール本体は継続）: ${e.message}`);
+  }
 
   // PREV_IDS ← 差し替え前の ITEMS のID一覧
   const prevSpan = extractArray(html, 'var PREV_IDS =');
