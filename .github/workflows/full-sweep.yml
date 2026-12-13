@@ -43,6 +43,7 @@ jobs:
           for f in index.html price-history.json gp-history.json gallery.json bundles.json addon-universe.json; do
             if [ -f "$f" ]; then git add "$f"; fi
           done
+          if [ -d ach ]; then git add ach; fi
           if git diff --cached --quiet; then
             echo '変更なし'
           else
