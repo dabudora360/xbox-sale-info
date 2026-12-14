@@ -1885,18 +1885,26 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
   } catch (e) { console.log(`ニュース取得に失敗（前回分を維持）: ${e.message}`); }
 
   // 実績一覧の分割生成（2026-12-13 実績アート対応）:
-  // ach-lists.json（収集側の正本、アイコントークン込みで約25MB）はページに丸ごと読ませず、
+  // ach-lists.json（収集側の正本）はページに丸ごと読ませず、
   // ゲームごとの ach/<productId>.json に分割してモーダルを開いた時だけ取得させる。
   // カードの実績数/G表示は各アイテムへ ac: [実績数, 合計G] として埋め込む。
   // NEWS_ONLY 実行はここへ到達する前に return するので生成しない。
   try {
     const achLists = JSON.parse(readFileSync(join(ROOT, 'ach-lists.json'), 'utf8'));
+    // 同一titleIdの重複SKUは {"tid","ref":<代表pid>,"n","g"} で代表のlistを参照する
+    // （2026-12-14: 全文だと26.7MBでGitHub Webアップロードの25MB制限を超えたため重複を参照化）。
+    const resolveAchList = (entry, depth = 0) => {
+      if (!entry || depth > 5) return [];
+      if (Array.isArray(entry.list)) return entry.list;
+      if (entry.ref) return resolveAchList(achLists[entry.ref], depth + 1);
+      return [];
+    };
     const achDir = join(ROOT, 'ach');
     mkdirSync(achDir, { recursive: true });
     const achCount = {};
     let achFiles = 0;
     for (const [pid, entry] of Object.entries(achLists)) {
-      const list = entry && Array.isArray(entry.list) ? entry.list : [];
+      const list = resolveAchList(entry);
       if (list.length) {
         let g = 0;
         for (const a of list) g += a[1] || 0;
