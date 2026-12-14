@@ -239,10 +239,6 @@
       .newsEvent .neTag { display: inline-block; background: var(--accent); color: var(--accent-ink); border-radius: 999px; padding: 1px 8px; font-weight: 700; margin-right: 8px; }
       .newsEvent a { color: var(--accent-strong); text-decoration: none; font-weight: 700; }
       .newsEvent a:hover { text-decoration: underline; }
-      .newsFunSort { display: flex; gap: 6px; align-items: center; margin: 0 0 12px; font-size: 13px; color: var(--ink-2); }
-      .newsFunSort .tgl { padding: 6px 10px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-2); cursor: pointer; }
-      .newsFunSort .tgl.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
-      .newsFunSort[hidden] { display: none; }
       .newsFilters[hidden] { display: none; }
       .trailerGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
       .trailerItem { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: pointer; text-align: left; padding: 0; color: var(--ink); font: inherit; }
@@ -254,7 +250,6 @@
       .trailerPlayer iframe { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 10px; display: block; background: #000; }
       .trailerPlayer .tpTitle { font-size: 14px; font-weight: 700; margin-top: 6px; line-height: 1.4; }
       .trailerPlayer .tpClose { margin-top: 6px; padding: 5px 12px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--ink-2); cursor: pointer; }
-      .newsScore { font-size: 11.5px; color: var(--ink-3); }
       .gpNewsBox { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; }
       .gpNewsBox h3 { font-size: 13px; margin: 0 0 6px; color: var(--ink-2); }
       .gpNewsBox a { display: block; font-size: 13px; line-height: 1.5; color: var(--accent-strong); text-decoration: none; padding: 3px 0; }
@@ -485,17 +480,11 @@
           <button type="button" class="tgl" data-ntab="feat" aria-pressed="false">インタビュー・特集</button>
           <button type="button" class="tgl" data-ntab="jp" aria-pressed="false">国内発売確定</button>
           <button type="button" class="tgl" data-ntab="week" aria-pressed="false">今週発売のゲーム</button>
-          <button type="button" class="tgl" data-ntab="fun" aria-pressed="false">世間の反応</button>
           <button type="button" class="tgl" data-ntab="ach" aria-pressed="false">実績情報</button>
           <button type="button" class="tgl" data-ntab="end" aria-pressed="false">サーバー終了・配信終了</button>
         </div>
         <div class="newsBanner" id="newsBanner" hidden></div>
         <div class="newsEvent" id="newsEvent" hidden></div>
-        <div class="newsFunSort" id="newsFunSort" hidden>
-          <span>並べ替え：</span>
-          <button type="button" class="tgl on" data-fsort="new" aria-pressed="true">新着順</button>
-          <button type="button" class="tgl" data-fsort="pop" aria-pressed="false">注目度順</button>
-        </div>
         <div class="newsFilters" id="newsFilters">
           <select id="newsSrc" aria-label="ソースで絞り込む"></select>
           <button type="button" class="tgl" id="newsJp" aria-pressed="false">日本語だけ</button>
@@ -1361,9 +1350,8 @@
       var newsSrc = "all";
       var newsJp = false;
       var newsPer = "all";
-      var newsFunSort = "new";
-      var NEWS_CATS = { all: "最新情報", fun: "世間の反応", ach: "実績情報", end: "終了・配信終了", rev: "レビュー", free: "無料・フリープレイ", upd: "アプデ・パッチ", feat: "インタビュー・特集", jp: "国内発売確定" };
-      var NEWS_JP_SOURCES = ["Xbox Wire JA", "IGN Japan", "4Gamer", "ファミ通", "GAME Watch", "AUTOMATON", "doope", "Reddit"];
+      var NEWS_CATS = { all: "最新情報", ach: "実績情報", end: "終了・配信終了", rev: "レビュー", free: "無料・フリープレイ", upd: "アプデ・パッチ", feat: "インタビュー・特集", jp: "国内発売確定" };
+      var NEWS_JP_SOURCES = ["Xbox Wire JA", "IGN Japan", "4Gamer", "ファミ通", "GAME Watch", "AUTOMATON", "doope"];
       // ソース表記：「IGN US」は「IGN」に読み替える（埋め込み済みの過去記事・関連記事も含む）
       NEWS_ITEMS.forEach(function (n) {
         if (n.s === "IGN US") n.s = "IGN";
@@ -1391,13 +1379,6 @@
       function newsIsJp(n) {
         if (n.j) return true;
         return NEWS_JP_SOURCES.indexOf(n.s) >= 0;
-      }
-      // 第2回：世間の反応の注目度（Reddit の投票数・コメント数を p 文中の「↑N・コメM」から読む）
-      function newsPopScore(n) {
-        if (typeof n.v === "number") return (n.v || 0) + (n.cm || 0);
-        var m = String(n.p || "").match(/↑(\d+)・コメ(\d+)/);
-        if (m) return (+m[1]) + (+m[2]);
-        return 0;
       }
       // 第2回：記事タイトルから発売日を抽出（yyyy年M月D日 / M月D日 / yyyy/MM/dd）
       function newsReleaseDateFromText(text) {
@@ -1480,8 +1461,6 @@
         renderNewsEvent();
         var nf = document.getElementById("newsFilters");
         if (nf) nf.hidden = (newsTab === "sale" || newsTab === "trailer" || newsTab === "week");
-        var fs = document.getElementById("newsFunSort");
-        if (fs) fs.hidden = (newsTab !== "fun");
         if (newsTab === "sale") { renderTodaySales(); return; }
         if (newsTab === "trailer") { renderTrailers(); return; }
         if (newsTab === "week") { renderWeekReleases(); return; }
@@ -1498,12 +1477,6 @@
           if (newsPer === "week" && new Date(n.d).getTime() < weekAgo) return false;
           return true;
         });
-        if (newsTab === "fun" && newsFunSort === "pop") {
-          list.sort(function (a, b) {
-            var d = newsPopScore(b) - newsPopScore(a);
-            return d !== 0 ? d : String(b.d).localeCompare(String(a.d));
-          });
-        }
         var box = document.getElementById("newsList");
         box.innerHTML = list.map(function (n) {
           var rel = "";
@@ -1513,16 +1486,10 @@
                 return '<a href="' + escapeAttr(r.u) + '" target="_blank" rel="noopener">' + escapeHTML(r.s) + '：' + escapeHTML(r.t) + '</a>';
               }).join("") + '</div></div>';
           }
-          var pop = "";
-          if (newsTab === "fun") {
-            var pm = String(n.p || "").match(/↑(\d+)・コメ(\d+)/);
-            if (pm) pop = '<span class="newsScore">↑' + pm[1] + '・コメ' + pm[2] + '</span>';
-            else if (typeof n.v === "number") pop = '<span class="newsScore">↑' + (n.v || 0) + '・コメ' + (n.cm || 0) + '</span>';
-          }
           return '<div class="newsItem"><a class="newsMain" href="' + escapeAttr(n.u) + '" target="_blank" rel="noopener">' +
             '<div class="newsMainRow">' +
             (n.i ? '<img class="newsThumb" src="' + escapeAttr(n.i) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : "") +
-            '<div class="newsBody"><div class="newsMeta"><span class="newsSrc">' + escapeHTML(n.s) + '</span><span class="newsCat' + (n.c === "end" ? " end" : "") + '">' + (NEWS_CATS[n.c] || "最新情報") + '</span><span>' + newsRelTime(n.d) + '</span>' + pop + '</div>' +
+            '<div class="newsBody"><div class="newsMeta"><span class="newsSrc">' + escapeHTML(n.s) + '</span><span class="newsCat' + (n.c === "end" ? " end" : "") + '">' + (NEWS_CATS[n.c] || "最新情報") + '</span><span>' + newsRelTime(n.d) + '</span>' + '</div>' +
             '<div class="newsTitle">' + escapeHTML(n.t) + '</div>' +
             (n.p ? '<div class="newsSnip">' + escapeHTML(n.p) + '</div>' : "") + '</div></div></a>' + rel + '</div>';
         }).join("");
@@ -1634,17 +1601,6 @@
         if (mcn) mcn.textContent = list.length + "件";
       }
       populateNewsSrc();
-      fetch("news-reddit.json").then(function (r) { return r.json(); }).then(function (j) {
-        if (Array.isArray(j) && j.length) {
-          var seen = {};
-          NEWS_ITEMS.forEach(function (n) { seen[n.u] = true; });
-          j.forEach(function (n) { if (!seen[n.u]) { n.j = 1; NEWS_ITEMS.push(n); } });
-          NEWS_ITEMS.sort(function (a, b) { return String(b.d).localeCompare(String(a.d)); });
-          populateNewsSrc();
-          renderGpNews();
-          if (state.mode === "news") renderNews();
-        }
-      }).catch(function () {});
       document.getElementById("newsSrc").addEventListener("change", function (e) { newsSrc = e.target.value; renderNews(); });
       document.getElementById("newsJp").addEventListener("click", function () {
         newsJp = !newsJp;
@@ -1657,18 +1613,6 @@
         b.addEventListener("click", function () {
           newsPer = b.getAttribute("data-per");
           Array.prototype.forEach.call(document.querySelectorAll(".newsPeriod .tgl"), function (x) {
-            var on = x === b;
-            x.classList.toggle("on", on);
-            x.setAttribute("aria-pressed", on ? "true" : "false");
-          });
-          renderNews();
-        });
-      });
-      // 第2回：世間の反応の並べ替え（新着順／注目度順）
-      Array.prototype.forEach.call(document.querySelectorAll(".newsFunSort .tgl"), function (b) {
-        b.addEventListener("click", function () {
-          newsFunSort = b.getAttribute("data-fsort");
-          Array.prototype.forEach.call(document.querySelectorAll(".newsFunSort .tgl"), function (x) {
             var on = x === b;
             x.classList.toggle("on", on);
             x.setAttribute("aria-pressed", on ? "true" : "false");
