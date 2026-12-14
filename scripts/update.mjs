@@ -644,8 +644,7 @@ function jstDateOf(date) {
 // IGN Japan（feed.xml、Xbox関連のみ）・IGN（直RSSは Actions から 403 のため Google News RSS 経由）・4Gamer（RDF、Xbox関連のみ）・
 // ファミ通（直RSSがないため Google News RSS 経由、site:famitsu.com Xbox）・GAME Watch（RDF、Xbox関連のみ）・
 // AUTOMATON（Xboxカテゴリのみ）・doope（Xboxカテゴリのみ、Actions からは 0 件）・
-// Reddit r/xbox 新着（直JSON、弾かれる環境では失敗して続行）。
-// 分類: end=サーバー終了・配信終了 / ach=実績情報 / fun=世間の反応（Reddit は原則こちら） / all=最新情報のみ。
+// 分類: end=サーバー終了・配信終了 / ach=実績情報 / all=最新情報のみ。
 // 保持期間 30日・上限400件。タイトル正規化による同一ストーリーのまとめ表示あり（代表記事に r として関連記事を保持）。
 // サムネイルは media:thumbnail / media:content / enclosure / 本文内 img から取得し i に格納。
 // 日本語ソースには j:1 を付与。NEWS_ONLY=1 で実行すると NEWS_ITEMS だけ再取得して差し替える（セール本体不変）。
@@ -718,8 +717,7 @@ const NEWS_END_RE = /(servers?\s+(are\s+)?(shut|clos|sunset)|shutting down|serve
 const NEWS_END_JA_RE = /(配信終了|サービス終了|サーバー終了|サーバー閉鎖|販売終了|配信を終了|サービスを終了)/;
 const NEWS_ACH_RE = /(achievement|gamerscore|\b\d{3,4}g\b)/i;
 const NEWS_ACH_JA_RE = /実績/;
-const NEWS_FUN_RE = /(funny|weird|incredible|hilarious|meme|easter egg|speedrun|world record|glitch|talking point|what are you playing|feature:|poll)/i;
-// 第2回：新カテゴリ rev / free / upd / feat / jp（既存 end/ach/Reddit の判定は変えない）
+// 第2回：新カテゴリ rev / free / upd / feat / jp
 const NEWS_REV_RE = /(review|レビュー|クロスレビュー|verdict)/i;
 const NEWS_FREE_RE = /(free play|フリープレイ|無料(プレイ|配布|体験|トライアル|で遊べる)|free weekend|週末無料|free to play|games with gold)/i;
 const NEWS_UPD_RE = /(patch|パッチノート|アップデート|update|hotfix|シーズン|season \d|バージョンアップ)/i;
@@ -730,18 +728,16 @@ function classifyNews(title, desc, source) {
   const text = title + ' ' + (desc || '');
   if (NEWS_END_RE.test(text) || NEWS_END_JA_RE.test(text)) return 'end';
   if (NEWS_ACH_RE.test(title) || NEWS_ACH_JA_RE.test(title)) return 'ach';
-  if (source === 'Reddit') return 'fun';
   if (NEWS_REV_RE.test(title)) return 'rev';
   if (NEWS_FREE_RE.test(title)) return 'free';
   if (NEWS_UPD_RE.test(title)) return 'upd';
   if (NEWS_FEAT_RE.test(title)) return 'feat';
   if (NEWS_JP_RE.test(title)) return 'jp';
   if (NEWS_JP_SOURCES.has(source) && NEWS_JP_REL_RE.test(title)) return 'jp';
-  if (NEWS_FUN_RE.test(title)) return 'fun';
   return 'all';
 }
-// 日本語記事判定（ソース基準）。Reddit は agent が日本語で作成するため日本語扱い。
-const NEWS_JP_SOURCES = new Set(['Xbox Wire JA', 'IGN Japan', '4Gamer', 'ファミ通', 'GAME Watch', 'AUTOMATON', 'doope', 'Reddit']);
+// 日本語記事判定（ソース基準）。
+const NEWS_JP_SOURCES = new Set(['Xbox Wire JA', 'IGN Japan', '4Gamer', 'ファミ通', 'GAME Watch', 'AUTOMATON', 'doope']);
 function newsNormTitle(t) {
   return String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
@@ -814,11 +810,6 @@ async function fetchNewsItems() {
       }
     } catch (e) { console.log(`ニュース取得失敗 (${label}): ${e.message}`); }
   }
-  try {
-    const j = JSON.parse(await fetchNewsText('https://www.reddit.com/r/xbox/new/.json?limit=50'));
-    const posts = (j.data?.children || []).map((c) => c.data);
-    for (const p of posts) push('Reddit', p.title, 'https://www.reddit.com' + p.permalink, new Date(p.created_utc * 1000).toISOString(), p.selftext || '');
-  } catch (e) { console.log(`ニュース取得失敗 (Reddit): ${e.message}`); }
   const seen = new Set();
   const dedup = out.filter((n) => { if (seen.has(n.u)) return false; seen.add(n.u); return true; });
   const cutoff = Date.now() - 30 * 24 * 3600 * 1000;
