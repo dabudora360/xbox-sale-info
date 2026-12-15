@@ -250,6 +250,21 @@ function pickImage(lp) {
   }
   return null;
 }
+// コンパクト表示用の四角画像。製品IDで引ける形（SQIMG）で index.html に埋め込む。
+// 共通プレフィックスと ?w=256 はクライアント側で付けるため省略して格納する。
+const SQIMG = {};
+function pickSquareImage(lp) {
+  const imgs = lp.Images || [];
+  for (const purpose of ['BoxArt', 'FeaturePromotionalSquareArt']) {
+    const hit = imgs.find((i) => i.ImagePurpose === purpose);
+    if (hit?.Uri) {
+      const url = `https:${hit.Uri}`;
+      const prefix = 'https://store-images.s-microsoft.com/image/apps.';
+      return url.startsWith(prefix) ? url.slice(prefix.length) : url;
+    }
+  }
+  return null;
+}
 function pickGallery(lp) {
   const seen = new Set();
   const out = [];
@@ -420,7 +435,13 @@ async function fetchCatalog(ids, lang, market = 'JP') {
     const chunk = ids.slice(i, i + 50);
     const res = await fetchRetry(`${CATALOG}?bigIds=${chunk.join(',')}&market=${market}&languages=${lang}`, { headers: UA });
     const j = await res.json();
-    for (const p of j.Products || []) map.set(p.ProductId, p);
+    for (const p of j.Products || []) {
+      map.set(p.ProductId, p);
+      if (!NO_COVER.has(p.ProductId)) {
+        const sq = pickSquareImage(p.LocalizedProperties?.[0] || {});
+        if (sq) SQIMG[p.ProductId] = sq;
+      }
+    }
     await sleep(150);
   }
   return map;
@@ -1417,7 +1438,10 @@ async function main() {
         if (!arr.includes(bit.id)) arr.push(bit.id);
       }
     }
-    if (builtFpd.length >= 1) fpdItems = builtFpd;
+    // 取得成功で対象0件（期間終了後など）は空リストを公開する。前回保持は取得失敗時のみ。
+    // 対象があるのに1件も構築できない場合は異常とみなして前回分を維持する。
+    if (fpdIds.length === 0) fpdItems = [];
+    else if (builtFpd.length >= 1) fpdItems = builtFpd;
     console.log(`Free Play Days: 対象 ${fpdIds.length} 件 / 掲載 ${builtFpd.length} 件`);
   } catch (e) {
     console.log(`Free Play Days取得に失敗（前回分を維持）: ${e.message}`);
@@ -1464,7 +1488,8 @@ async function main() {
       if (x) item.x = x;
       builtFpdUs.push(item);
     }
-    if (builtFpdUs.length >= 1) fpdUsItems = builtFpdUs;
+    if (fpdUsIds.length === 0) fpdUsItems = [];
+    else if (builtFpdUs.length >= 1) fpdUsItems = builtFpdUs;
     console.log(`Free Play Days(US): 対象 ${fpdUsIds.length} 件 / 掲載 ${builtFpdUs.length} 件`);
   } catch (e) {
     console.log(`Free Play Days(US)取得に失敗（前回分を維持）: ${e.message}`);
@@ -1988,6 +2013,29 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
     const spanUbip = extractArray(html, 'var ITEMS_UBIP =');
     html = html.slice(0, spanUbip.open) + JSON.stringify(ubipItems ?? oldUbipItems) + html.slice(spanUbip.close + 1);
   } catch { console.log('ITEMS_UBIP の埋め込み先がありません'); }
+  // 四角画像マップ（コンパクト表示用）。掲載中の全リストのID分だけ埋め込む。
+  try {
+    let oldSq = {};
+    const sqM = html.match(/var SQIMG = (\{[^\n]*\});/);
+    if (sqM) { try { oldSq = JSON.parse(sqM[1]); } catch { oldSq = {}; } }
+    const mergedSq = { ...oldSq, ...SQIMG };
+    const sqIds = new Set();
+    [jpItems, pcItems, usItems ?? oldUsItems, gpItems ?? oldGpItems, fpdItems ?? oldFpdItems,
+     gpUsDealItems ?? oldGpUsDealItems, fpdUsItems ?? oldFpdUsItems, freeItems ?? oldFreeItems,
+     freeUsItems ?? oldFreeUsItems, gpCatItems ?? oldGpCatItems, gpUsItems ?? oldGpUsItems,
+     gpSoonItems ?? oldGpSoon, ubipItems ?? oldUbipItems].forEach((arr) => {
+      if (Array.isArray(arr)) arr.forEach((it) => { if (it && it.id) sqIds.add(it.id); });
+    });
+    const sqOut = {};
+    for (const id of sqIds) if (mergedSq[id]) sqOut[id] = mergedSq[id];
+    const sqLine = 'var SQIMG = ' + JSON.stringify(sqOut) + ';';
+    if (sqM) html = html.replace(/var SQIMG = \{[^\n]*\};/, () => sqLine);
+    else {
+      const anchor = html.indexOf('var US_COV =');
+      if (anchor >= 0) html = html.slice(0, anchor) + sqLine + '\n      ' + html.slice(anchor);
+    }
+    console.log(`四角画像: ${Object.keys(sqOut).length} / ${sqIds.size} 件`);
+  } catch (e) { console.log(`四角画像の埋め込みに失敗: ${e.message}`); }
   try {
     const spanNews = extractArray(html, 'var NEWS_ITEMS =');
     html = html.slice(0, spanNews.open) + JSON.stringify(newsItems) + html.slice(spanNews.close + 1);
