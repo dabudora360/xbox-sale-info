@@ -1,8 +1,9 @@
 name: Xboxセール情報 週2回総当たり
 
 # 水曜 01:00 JST = 火曜 16:00 UTC / 金曜 01:00 JST = 木曜 16:00 UTC
-# xbox.com「すべてのゲーム」全件（約17,000件）を親にアドオンを総当たりし、
-# 発見したアドオンIDを addon-universe.json に保存する（通常の自動更新が読み取って使う）。
+# xbox.com「すべてのゲーム」全件（JP/US）を親にアドオンを総当たりし、
+# catalog-universe.json（親＋アドオン）を更新する（日次スキャンが全件価格チェックに使う）。
+# 価格チェック・掲載は日次と同じカタログ方式。
 on:
   schedule:
     - cron: '0 16 * * 2,4'
@@ -41,7 +42,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          for f in index.html price-history.json gp-history.json gallery.json bundles.json addon-universe.json; do
+          for f in index.html price-history.json gp-history.json gallery.json bundles.json catalog-universe.json addon-universe.json; do
             if [ -f "$f" ]; then git add "$f"; fi
           done
           if [ -d ach ]; then git add ach; fi

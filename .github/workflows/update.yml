@@ -2,6 +2,8 @@ name: Xboxセール情報 自動更新
 
 # 毎日 09:30（日本時間）に自動実行。GitHub のスケジュールは UTC 指定なので 00:30 UTC = 09:30 JST
 # Actions タブから手動実行（workflow_dispatch）も可能
+# セール発見はカタログ全件価格チェック方式（catalog-universe.json 全ID＋gamedeals）。
+# 旧方式へ戻すときは下の env に SCAN_MODE: legacy を追加する。
 on:
   schedule:
     - cron: '30 0 * * *'
@@ -37,7 +39,10 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add index.html price-history.json gp-history.json gallery.json bundles.json ach
+          for f in index.html price-history.json gp-history.json gallery.json bundles.json catalog-universe.json addon-universe.json; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
+          if [ -d ach ]; then git add ach; fi
           if git diff --cached --quiet; then
             echo '変更なし'
           else
