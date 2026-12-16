@@ -1,6 +1,8 @@
 // Xboxセール情報 自動更新スクリプト（依存ライブラリなし / Node 18+）
-// 1. Microsoft Store のセール一覧ページ＋xbox.com セールチャンネル＋ゲームごとのアドオンから対象商品IDを取得（和集合）
-// 2. DisplayCatalog API で価格・定価・開始/終了日時・日英タイトル・表紙を補完
+// 1. カタログユニバース（catalog-universe.json: browse-all の親＋アドオン全件）＋
+//    xbox.com セールチャンネル（gamedeals、新着補完）から対象商品IDを取得（和集合）。
+//    旧方式（MSストア セールページ走査＋親ごとのアドオン列挙）へは環境変数 SCAN_MODE=legacy で戻せる。
+// 2. DisplayCatalog API で全件価格チェックし、割引>0 のものだけ掲載する
 // 3. index.html の ITEMS / PREV_IDS / 日時・件数・出典表記を差し替える
 // 4. 価格履歴（price-history.json）に今日の価格を記録し、グラフ用データを index.html へ埋め込む
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -14,6 +16,12 @@ const DEALS_URL = 'https://www.microsoft.com/ja-jp/store/deals/games/xbox';
 const DEALS_URL_US = 'https://www.microsoft.com/en-us/store/deals/games/xbox';
 const CATALOG = 'https://displaycatalog.mp.microsoft.com/v7.0/products';
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Accept-Language': 'ja-JP' };
+// セール発見方式。既定はカタログ全件価格チェック（catalog）。
+// 旧方式（MSストア セールページ＋親ごとのアドオン列挙）へ戻すときは SCAN_MODE=legacy。
+const SCAN_MODE = process.env.SCAN_MODE === 'legacy' ? 'legacy' : 'catalog';
+const T0 = Date.now();
+const elapsed = () => `${((Date.now() - T0) / 1000).toFixed(0)}s`;
+const FULL_SWEEP = process.env.ADDON_UNIVERSE === 'full';
 
 // 表紙の掲載が見送られた商品（内容チェックで弾かれたもの）。タイトル表示のプレースホルダになる
 const NO_COVER = new Set(['9PGL25P5ZCSJ', '9PF0B4L7Q9D6', '9NLJVL7RC4JR', '9N951JR9T3FX', '9NSW13NTBJHW', '9MSVPJCHHRPR', 'C52WCN7GNXR3']);
@@ -133,7 +141,10 @@ function pickPcOnly(product, jaTitle, enTitle) {
 // 取得に失敗した分は判定材料なしとして扱い、従来ルールのみで継続する。
 async function fetchAvailableOnMap(ids) {
   const map = new Map();
-  for (let k = 0; k < ids.length; k += 25) {
+  let next = 0;
+  const worker = async () => {
+   while (next < ids.length) {
+    const k = next; next += 25;
     try {
       const res = await fetchRetry('https://emerald.xboxservices.com/xboxcomfd/products?locale=ja-JP', {
         method: 'POST',
@@ -157,7 +168,9 @@ async function fetchAvailableOnMap(ids) {
         if (s.productId && Array.isArray(s.availableOn)) map.set(String(s.productId).toUpperCase(), s.availableOn);
       }
     } catch { /* このバッチは材料なしで継続 */ }
-  }
+   }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
   return map;
 }
 // availableOn が PC のみ（Xbox 本体が無い）なら PC専用。XCloud / Handheld は本体扱いしない。
@@ -430,20 +443,29 @@ function slugify(en) {
   return s || 'x';
 }
 async function fetchCatalog(ids, lang, market = 'JP') {
+  // カタログ全件（約3万件）でも数分で終わるよう 6 並列で引く
   const map = new Map();
-  for (let i = 0; i < ids.length; i += 50) {
-    const chunk = ids.slice(i, i + 50);
-    const res = await fetchRetry(`${CATALOG}?bigIds=${chunk.join(',')}&market=${market}&languages=${lang}`, { headers: UA });
-    const j = await res.json();
-    for (const p of j.Products || []) {
-      map.set(p.ProductId, p);
-      if (!NO_COVER.has(p.ProductId)) {
-        const sq = pickSquareImage(p.LocalizedProperties?.[0] || {});
-        if (sq) SQIMG[p.ProductId] = sq;
+  let next = 0;
+  const worker = async () => {
+    while (next < ids.length) {
+      const i = next; next += 50;
+      const chunk = ids.slice(i, i + 50);
+      const res = await fetchRetry(`${CATALOG}?bigIds=${chunk.join(',')}&market=${market}&languages=${lang}`, { headers: UA });
+      const j = await res.json();
+      for (const p of j.Products || []) {
+        // 全件保持するとメモリを圧迫するため、使うフィールドだけ残す
+        const lp0 = p.LocalizedProperties?.[0];
+        if (lp0) p.LocalizedProperties = [{ ProductTitle: lp0.ProductTitle, PublisherName: lp0.PublisherName, Images: lp0.Images }];
+        if (p.MarketProperties?.length > 1) p.MarketProperties = [p.MarketProperties[0]];
+        map.set(p.ProductId, p);
+        if (!NO_COVER.has(p.ProductId)) {
+          const sq = pickSquareImage(p.LocalizedProperties?.[0] || {});
+          if (sq) SQIMG[p.ProductId] = sq;
+        }
       }
     }
-    await sleep(150);
-  }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
   return map;
 }
 
@@ -514,7 +536,7 @@ async function fetchAddonIds(parentIds, locale = 'ja-JP', market = 'JP') {
 // ---- 総当たり用: xbox.com「すべてのゲーム」ブラウズ全件の商品ID ----
 // ブラウズページは ChannelId なし（fetchBrowseAll）で全カタログ（約17,000件）を返す。
 // 週2回の総当たり実行（ADDON_UNIVERSE=full）でのみ使い、親ゲームの母集団に加える。
-async function fetchBrowseAllIds() {
+async function fetchBrowseAllIds(locale = 'ja-JP', market = 'JP') {
   // 並列化のため encodedCT を偽造して飛ばし読みすると約12%を取りこぼす（実測）のを確認済み。
   // 確実に全件そろう逐次ページング（返却された encodedCT をそのまま渡す）を使う。
   const ids = new Set();
@@ -524,7 +546,7 @@ async function fetchBrowseAllIds() {
     let ch = null;
     for (let t = 0; t < 3 && !ch; t++) {
       try {
-        const res = await fetchRetry(`${CHANNEL_URL}?locale=ja-JP`, {
+        const res = await fetchRetry(`${CHANNEL_URL}?locale=${locale}`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -534,9 +556,9 @@ async function fetchBrowseAllIds() {
             'x-xbl-client-name': 'xbox.com',
             'x-xbl-client-type': 'web',
             'X-XBL-Contract-Version': '3',
-            'x-xbl-market': 'JP',
+            'x-xbl-market': market,
             Origin: 'https://www.xbox.com',
-            Referer: 'https://www.xbox.com/ja-JP/games/browse',
+            Referer: `https://www.xbox.com/${locale}/games/browse`,
             'User-Agent': UA['User-Agent'],
           },
           body: JSON.stringify({ ChannelId: null, Filters: null, ReturnFilters: false, ChannelKeyToBeUsedInResponse: key, EncodedCT: ct }),
@@ -559,6 +581,30 @@ async function fetchBrowseAllIds() {
     if (!dec.HasMore) break;
   }
   return ids;
+}
+
+// ---- カタログユニバース（catalog-universe.json） ----
+// parents: browse-all 全製品（JP/US 和集合）/ addons: 親ごとのアドオン列挙で発見済みの全アドオン。
+// 日次スキャンはこの全ID＋gamedeals を DisplayCatalog で価格チェックする。
+// 更新は週2回の総当たり（ADDON_UNIVERSE=full）だけが行う。旧 addon-universe.json は
+// legacy 方式用に並行して書き続ける。
+function loadCatalogUniverse() {
+  try {
+    const j = JSON.parse(readFileSync(join(ROOT, 'catalog-universe.json'), 'utf8'));
+    return {
+      parents: new Set((j.parents || []).map((x) => String(x).toUpperCase())),
+      addons: new Set((j.addons || []).map((x) => String(x).toUpperCase())),
+    };
+  } catch { /* 無ければ旧 addon-universe.json からアドオンだけ引き継ぐ */ }
+  let addons = new Set();
+  try { addons = new Set(JSON.parse(readFileSync(join(ROOT, 'addon-universe.json'), 'utf8')).map((x) => String(x).toUpperCase())); } catch { addons = new Set(); }
+  return { parents: new Set(), addons };
+}
+function saveCatalogUniverse(parents, addons) {
+  writeFileSync(join(ROOT, 'catalog-universe.json'),
+    JSON.stringify({ updated: new Date().toISOString(), parents: [...parents].sort(), addons: [...addons].sort() }));
+  writeFileSync(join(ROOT, 'addon-universe.json'), JSON.stringify([...addons]));
+  console.log(`カタログユニバース保存: 親 ${parents.size} 件 / アドオン ${addons.size} 件`);
 }
 
 // ---- Game Pass 収録タイトル（公式カタログのリスト群） ----
@@ -947,89 +993,163 @@ async function main() {
   const oldTs = html.match(/(\d{4}年\d{1,2}月\d{1,2}日 \d{1,2}:\d{2})（日本時間）/)?.[1];
   if (!oldTs) throw new Error('現在のデータ日時が見つかりません');
 
-  const { ids, total } = await fetchDealsIds();
-  console.log(`ソース: Microsoft Store セール一覧 / 対象 ${total} 件 / ID取得 ${ids.length} 件`);
-  try {
-    const chan = await fetchChannelIds('ja-JP', 'JP');
-    const added = unionIds(ids, chan);
-    console.log(`ソース追加: xbox.com セールチャンネル(JP) ${chan.length} 件 / 新規追加 ${added} 件`);
-  } catch (e) {
-    console.log(`セールチャンネル(JP)取得失敗（MS一覧のみで継続）: ${e.message}`);
-  }
-  // Beyond Black Friday セール本体のチャンネルも和集合にする（2026-12-06 漏れチェックで追加）。
-  // DLCセールの対象は親ゲーム経由のアドオン発見だけでは親セット漏れが起きるため、
-  // セール公式チャンネルの掲載IDを直接発見ソースに加える。終了後は割引判定で自然に落ちる。
-  // ユーザー指示：セール期間＋1日（2026-12-18 JST まで）のみ見る。期限を過ぎたら取得しない。
-  if (jstDateOf(new Date()) <= '2026-12-18') {
-    try {
-      const bbf = await fetchChannelIds('ja-JP', 'JP', 'BEYOND-BLACK-FRIDAY', 'BEYOND-BLACK-FRIDAY');
-      const addedBbf = unionIds(ids, bbf);
-      console.log(`ソース追加: Beyond Black Friday チャンネル(JP) ${bbf.length} 件 / 新規追加 ${addedBbf} 件`);
-    } catch (e) {
-      console.log(`Beyond Black Friday チャンネル(JP)取得失敗（他のソースで継続）: ${e.message}`);
-    }
-  } else {
-    console.log('Beyond Black Friday チャンネル(JP)は期限切れのため取得しません');
-  }
-  if (ids.length < 10) throw new Error('商品IDをほとんど取得できませんでした。中断します');
-
   // 実績データ（ta-extras.json があればマージする）
   let extras = {};
   try { extras = JSON.parse(readFileSync(join(ROOT, 'ta-extras.json'), 'utf8')); } catch { extras = {}; }
-  // 週2回の総当たりで発見済みのアドオンID（通常実行では読み取り専用で和集合に入れる）
-  let universeAddons = new Set();
-  try { universeAddons = new Set(JSON.parse(readFileSync(join(ROOT, 'addon-universe.json'), 'utf8')).map((x) => String(x).toUpperCase())); } catch { universeAddons = new Set(); }
   const gpSet = await fetchGamePassIds();
   console.log(`Game Pass収録リスト ${gpSet.size} 件`);
+  console.log(`セール発見方式: ${SCAN_MODE}${FULL_SWEEP ? '（総当たり: ユニバース更新）' : ''}`);
 
-  // ---- DLC発見: 親ゲーム（セール発見分＋Game Pass収録＋過去掲載分）のアドオンを和集合に追加 ----
-  // 失敗してもゲームのみで継続する。addonSet は「アドオン由来」の権威フラグとして使う。
+  // ids: JP 価格チェック対象 / addonSet: アドオン由来ID（dlc=1 の権威フラグ）
+  // freeCandidateIds: 無料リストの ¥0 抽出候補（従来の発見範囲に合わせる）
+  let ids = [];
+  let total = 0;
   const addonSet = new Set();
-  let addonParents = new Set();
-  if (!process.env.ADDON_SKIP) {
-    try {
-      const parentSet = new Set(ids);
-      for (const g of gpSet) parentSet.add(g);
-      for (const k of Object.keys(extras)) parentSet.add(k.toUpperCase());
-      if (process.env.ADDON_UNIVERSE === 'full') {
+  let freeCandidateIds = null;
+  let catalogUniverse = loadCatalogUniverse();
+  let universeAddons = catalogUniverse.addons;
+
+  if (SCAN_MODE === 'catalog') {
+    // ---- カタログ全件価格チェック方式（2026-12-17 切り替え） ----
+    // ユニバース（親＋アドオン）全ID＋gamedeals（新着補完）を DisplayCatalog で判定する。
+    // MSストア セールページ走査・親ごとのアドオン列挙・Beyond Black Friday チャンネルは日次から外した
+    // （いずれもカタログ全件でカバーされる）。
+    if (FULL_SWEEP || catalogUniverse.parents.size < 1000) {
+      // 週2回の総当たり（またはユニバース未作成時の初回）: browse-all＋親ごとのアドオン列挙でユニバースを更新
+      try {
+        const [jpParents, usParents] = await Promise.all([fetchBrowseAllIds('ja-JP', 'JP'), fetchBrowseAllIds('en-US', 'US')]);
+        const parents = new Set([...jpParents, ...usParents]);
+        console.log(`総当たり: ブラウズ全件 JP ${jpParents.size} 件 / US ${usParents.size} 件 / 和集合 ${parents.size} 件`);
+        if (parents.size >= 1000) catalogUniverse.parents = parents;
+      } catch (e) { console.log(`総当たり: ブラウズ全件の取得に失敗（保存済みユニバースで継続）: ${e.message}`); }
+      if (!process.env.ADDON_SKIP && catalogUniverse.parents.size) {
         try {
-          const allIds = await fetchBrowseAllIds();
-          for (const g of allIds) parentSet.add(g);
-          console.log(`総当たり: ブラウズ全件 ${allIds.size} 件を親に追加`);
-        } catch (e) { console.log(`総当たり: ブラウズ全件の取得に失敗（通常の親で継続）: ${e.message}`); }
+          const parentSet = new Set(catalogUniverse.parents);
+          for (const g of gpSet) parentSet.add(g);
+          for (const k of Object.keys(extras)) parentSet.add(k.toUpperCase());
+          let parentIds = [...parentSet];
+          if (process.env.ADDON_PARENTS_LIMIT) parentIds = parentIds.slice(0, Number(process.env.ADDON_PARENTS_LIMIT));
+          const addonRes = await fetchAddonIds(parentIds);
+          for (const a of addonRes.found) catalogUniverse.addons.add(a);
+          console.log(`総当たり: 親 ${parentIds.length} 件 / アドオン発見 ${addonRes.found.size} 件 / ユニバース内アドオン ${catalogUniverse.addons.size} 件`);
+        } catch (e) { console.log(`総当たり: アドオン列挙に失敗（保存済みアドオンで継続）: ${e.message}`); }
       }
-      let parentIds = [...parentSet];
-      if (process.env.ADDON_PARENTS_LIMIT) parentIds = parentIds.slice(0, Number(process.env.ADDON_PARENTS_LIMIT));
-      const addonRes = await fetchAddonIds(parentIds);
-      const addonIds = addonRes.found;
-      addonParents = addonRes.parentsWithAddons;
-      const idSet = new Set(ids);
-      let addedAddon = 0;
-      for (const a of addonIds) {
-        addonSet.add(a);
-        if (!idSet.has(a)) { idSet.add(a); ids.push(a); addedAddon++; }
-      }
-      console.log(`DLC発見: 親 ${parentIds.length} 件 / アドオン ${addonIds.size} 件 / ID新規追加 ${addedAddon} 件`);
-      if (universeAddons.size) {
-        let addedUni = 0;
-        for (const a of universeAddons) {
-          addonSet.add(a);
-          if (!idSet.has(a)) { idSet.add(a); ids.push(a); addedUni++; }
-        }
-        console.log(`総当たり発見済みアドオン: ${universeAddons.size} 件 / ID新規追加 ${addedUni} 件`);
-      }
-      if (process.env.ADDON_UNIVERSE === 'full') {
-        const merged = new Set([...addonIds, ...universeAddons]);
-        writeFileSync(join(ROOT, 'addon-universe.json'), JSON.stringify([...merged]));
-        universeAddons = merged;
-        console.log(`総当たり: addon-universe.json に ${merged.size} 件を保存`);
-      }
+      if (catalogUniverse.parents.size >= 1000) saveCatalogUniverse(catalogUniverse.parents, catalogUniverse.addons);
+      universeAddons = catalogUniverse.addons;
+    }
+    if (catalogUniverse.parents.size < 1000) throw new Error('カタログユニバース（親）が取得できませんでした。中断します');
+    // 前回掲載分（セール/無料、JP/PC/US）がユニバースに無ければ取り込む。
+    // 総当たりのアドオン列挙で拾えなかったDLC等が翌日消えるのを防ぎ、ユニバースが自己修復する。
+    let universeSeeded = 0;
+    for (const it of [...oldItems, ...oldPcItems, ...oldUsItems, ...oldFreeItems, ...oldFreeUsItems]) {
+      const id = String(it.id || '').toUpperCase();
+      if (!id || catalogUniverse.parents.has(id) || catalogUniverse.addons.has(id)) continue;
+      (it.dlc ? catalogUniverse.addons : catalogUniverse.parents).add(id);
+      universeSeeded++;
+    }
+    if (universeSeeded) {
+      console.log(`ユニバースへ前回掲載分から ${universeSeeded} 件を取り込み`);
+      saveCatalogUniverse(catalogUniverse.parents, catalogUniverse.addons);
+      universeAddons = catalogUniverse.addons;
+    }
+    for (const a of catalogUniverse.addons) addonSet.add(a);
+    const idSet = new Set([...catalogUniverse.parents, ...catalogUniverse.addons]);
+    ids = [...idSet];
+    let gamedealsJp = [];
+    try {
+      gamedealsJp = await fetchChannelIds('ja-JP', 'JP');
+      const added = unionIds(ids, gamedealsJp);
+      console.log(`ソース追加: xbox.com セールチャンネル(JP) ${gamedealsJp.length} 件 / 新規追加 ${added} 件`);
     } catch (e) {
-      console.log(`DLC発見に失敗（ゲームのみで継続）: ${e.message}`);
+      console.log(`セールチャンネル(JP)取得失敗（ユニバースのみで継続）: ${e.message}`);
+    }
+    total = ids.length;
+    freeCandidateIds = [...gamedealsJp, ...addonSet, ...oldFreeItems.map((it) => it.id)];
+    console.log(`ソース: カタログユニバース 親 ${catalogUniverse.parents.size} 件 / アドオン ${catalogUniverse.addons.size} 件 / 価格チェック対象 ${ids.length} 件`);
+  } else {
+    // ---- 旧方式（SCAN_MODE=legacy）: MSストア セールページ＋gamedeals＋BBF＋親ごとのアドオン列挙 ----
+    const deals = await fetchDealsIds();
+    ids = deals.ids; total = deals.total;
+    console.log(`ソース: Microsoft Store セール一覧 / 対象 ${total} 件 / ID取得 ${ids.length} 件`);
+    try {
+      const chan = await fetchChannelIds('ja-JP', 'JP');
+      const added = unionIds(ids, chan);
+      console.log(`ソース追加: xbox.com セールチャンネル(JP) ${chan.length} 件 / 新規追加 ${added} 件`);
+    } catch (e) {
+      console.log(`セールチャンネル(JP)取得失敗（MS一覧のみで継続）: ${e.message}`);
+    }
+    if (jstDateOf(new Date()) <= '2026-12-18') {
+      try {
+        const bbf = await fetchChannelIds('ja-JP', 'JP', 'BEYOND-BLACK-FRIDAY', 'BEYOND-BLACK-FRIDAY');
+        const addedBbf = unionIds(ids, bbf);
+        console.log(`ソース追加: Beyond Black Friday チャンネル(JP) ${bbf.length} 件 / 新規追加 ${addedBbf} 件`);
+      } catch (e) {
+        console.log(`Beyond Black Friday チャンネル(JP)取得失敗（他のソースで継続）: ${e.message}`);
+      }
+    }
+    if (ids.length < 10) throw new Error('商品IDをほとんど取得できませんでした。中断します');
+    if (!process.env.ADDON_SKIP) {
+      try {
+        const parentSet = new Set(ids);
+        for (const g of gpSet) parentSet.add(g);
+        for (const k of Object.keys(extras)) parentSet.add(k.toUpperCase());
+        if (FULL_SWEEP) {
+          try {
+            const [jpParents, usParents] = await Promise.all([fetchBrowseAllIds('ja-JP', 'JP'), fetchBrowseAllIds('en-US', 'US')]);
+            for (const g of jpParents) parentSet.add(g);
+            for (const g of usParents) parentSet.add(g);
+            catalogUniverse.parents = new Set([...jpParents, ...usParents]);
+            console.log(`総当たり: ブラウズ全件 ${catalogUniverse.parents.size} 件を親に追加`);
+          } catch (e) { console.log(`総当たり: ブラウズ全件の取得に失敗（通常の親で継続）: ${e.message}`); }
+        }
+        let parentIds = [...parentSet];
+        if (process.env.ADDON_PARENTS_LIMIT) parentIds = parentIds.slice(0, Number(process.env.ADDON_PARENTS_LIMIT));
+        const addonRes = await fetchAddonIds(parentIds);
+        const addonIds = addonRes.found;
+        const idSet = new Set(ids);
+        let addedAddon = 0;
+        for (const a of addonIds) {
+          addonSet.add(a);
+          if (!idSet.has(a)) { idSet.add(a); ids.push(a); addedAddon++; }
+        }
+        console.log(`DLC発見: 親 ${parentIds.length} 件 / アドオン ${addonIds.size} 件 / ID新規追加 ${addedAddon} 件`);
+        if (universeAddons.size) {
+          let addedUni = 0;
+          for (const a of universeAddons) {
+            addonSet.add(a);
+            if (!idSet.has(a)) { idSet.add(a); ids.push(a); addedUni++; }
+          }
+          console.log(`総当たり発見済みアドオン: ${universeAddons.size} 件 / ID新規追加 ${addedUni} 件`);
+        }
+        if (FULL_SWEEP) {
+          for (const a of addonIds) catalogUniverse.addons.add(a);
+          universeAddons = catalogUniverse.addons;
+          if (catalogUniverse.parents.size >= 1000) saveCatalogUniverse(catalogUniverse.parents, catalogUniverse.addons);
+          else writeFileSync(join(ROOT, 'addon-universe.json'), JSON.stringify([...universeAddons]));
+        }
+      } catch (e) {
+        console.log(`DLC発見に失敗（ゲームのみで継続）: ${e.message}`);
+      }
     }
   }
 
-  const [ja, en] = [await fetchCatalog(ids, 'ja-JP'), await fetchCatalog(ids, 'en-US')];
+  // JP カタログは全件、英語タイトルは掲載（割引あり）＋無料候補の分だけ引く
+  const ja = await fetchCatalog(ids, 'ja-JP');
+  const enIds = ids.filter((id) => {
+    const p = ja.get(id);
+    if (!p) return false;
+    const picked = pickPriceAndDates(p);
+    if (picked && Math.round((1 - picked.price.ListPrice / picked.price.MSRP) * 100) > 0) return true;
+    return false;
+  });
+  {
+    const enSet = new Set(enIds);
+    for (const id of (freeCandidateIds ?? ids)) {
+      if (!enSet.has(id) && ja.has(id) && pickFreePrice(ja.get(id))) { enSet.add(id); enIds.push(id); }
+    }
+  }
+  const en = await fetchCatalog(enIds, 'en-US');
+  console.log(`DisplayCatalog(JP): 対象 ${ids.length} 件 / 取得 ${ja.size} 件 / 英語タイトル ${en.size} 件（経過 ${elapsed()}）`);
 
   const items = [];
   const gallery = {};
@@ -1114,7 +1234,7 @@ async function main() {
       for (const [k, v] of topJa) ja.set(k, v);
       for (const [k, v] of topEn) en.set(k, v);
     }
-    const builtFree = buildFreeItems([...topFree.ids, ...ids], ja, en, {
+    const builtFree = buildFreeItems([...topFree.ids, ...(freeCandidateIds ?? ids)], ja, en, {
       currency: 'JPY', localePath: 'ja-JP', addonSet, gpSet, extras, gallery, topOrder: topFree.ids,
     });
     if (builtFree.length >= 10) freeItems = builtFree;
@@ -1134,64 +1254,83 @@ async function main() {
     }
   }
 
-  // ---- USストア分（en-us のセール一覧 → market=US で価格取得。失敗したら前回分を維持） ----
+  // JP カタログ全件はここまでで不要（US 分と同時に保持するとメモリ不足になる）
+  ja.clear(); en.clear();
+  // ---- USストア分（ユニバース全件を market=US で価格チェック。失敗したら前回分を維持） ----
   let usItems = null;
   let usCov = null;
   let freeUsItems = null;
   try {
-    const us = await fetchDealsIds(DEALS_URL_US);
-    console.log(`US: 対象 ${us.total} 件 / ID取得 ${us.ids.length} 件`);
-    try {
-      const chanUs = await fetchChannelIds('en-US', 'US');
-      const addedUs = unionIds(us.ids, chanUs);
-      console.log(`US: セールチャンネル ${chanUs.length} 件 / 新規追加 ${addedUs} 件`);
-    } catch (e) {
-      console.log(`US: セールチャンネル取得失敗（MS一覧のみで継続）: ${e.message}`);
-    }
-    if (jstDateOf(new Date()) <= '2026-12-18') {
-      try {
-        const bbfUs = await fetchChannelIds('en-US', 'US', 'BEYOND-BLACK-FRIDAY', 'BEYOND-BLACK-FRIDAY');
-        const addedBbfUs = unionIds(us.ids, bbfUs);
-        console.log(`US: Beyond Black Friday チャンネル ${bbfUs.length} 件 / 新規追加 ${addedBbfUs} 件`);
-      } catch (e) {
-        console.log(`US: Beyond Black Friday チャンネル取得失敗（他のソースで継続）: ${e.message}`);
-      }
-    } else {
-      console.log('US: Beyond Black Friday チャンネルは期限切れのため取得しません');
-    }
     const usGp = await fetchGamePassIds('US', 'en-us');
     console.log(`US: Game Pass収録リスト ${usGp.size} 件`);
-    // ---- US版 DLC発見: JPと同じ仕組みを US の親セットで回す（2026-12-06 追加） ----
+    let us;
     const usAddonSet = new Set();
-    if (!process.env.ADDON_US_SKIP) {
+    let freeCandidateUsIds = null;
+    if (SCAN_MODE === 'catalog') {
+      // JP と同じユニバース全ID＋gamedeals(US) を market=US で価格チェック
+      for (const a of catalogUniverse.addons) usAddonSet.add(a);
+      const usIds = [...new Set([...catalogUniverse.parents, ...catalogUniverse.addons])];
+      let gamedealsUs = [];
       try {
-        const usParentSet = new Set(us.ids);
-        for (const g of usGp) usParentSet.add(g);
-        for (const k of Object.keys(extras)) usParentSet.add(k.toUpperCase());
-        let usParentIds = [...usParentSet];
-        if (process.env.ADDON_PARENTS_LIMIT) usParentIds = usParentIds.slice(0, Number(process.env.ADDON_PARENTS_LIMIT));
-        const usAddonIds = (await fetchAddonIds(usParentIds, 'en-US', 'US')).found;
-        const usIdSet0 = new Set(us.ids);
-        let addedUsAddon = 0;
-        for (const a of usAddonIds) {
-          usAddonSet.add(a);
-          if (!usIdSet0.has(a)) { usIdSet0.add(a); us.ids.push(a); addedUsAddon++; }
-        }
-        console.log(`US: DLC発見: 親 ${usParentIds.length} 件 / アドオン ${usAddonIds.size} 件 / ID新規追加 ${addedUsAddon} 件`);
+        gamedealsUs = await fetchChannelIds('en-US', 'US');
+        const addedUs = unionIds(usIds, gamedealsUs);
+        console.log(`US: セールチャンネル ${gamedealsUs.length} 件 / 新規追加 ${addedUs} 件`);
       } catch (e) {
-        console.log(`US: DLC発見に失敗（ゲームのみで継続）: ${e.message}`);
+        console.log(`US: セールチャンネル取得失敗（ユニバースのみで継続）: ${e.message}`);
       }
-    }
-    if (universeAddons.size) {
-      const usIdSet1 = new Set(us.ids);
-      let addedUniUs = 0;
-      for (const a of universeAddons) {
-        usAddonSet.add(a);
-        if (!usIdSet1.has(a)) { usIdSet1.add(a); us.ids.push(a); addedUniUs++; }
+      us = { ids: usIds, total: usIds.length };
+      freeCandidateUsIds = [...gamedealsUs, ...usAddonSet, ...oldFreeUsItems.map((it) => it.id)];
+      console.log(`US: カタログユニバース 価格チェック対象 ${usIds.length} 件`);
+    } else {
+      us = await fetchDealsIds(DEALS_URL_US);
+      console.log(`US: 対象 ${us.total} 件 / ID取得 ${us.ids.length} 件`);
+      try {
+        const chanUs = await fetchChannelIds('en-US', 'US');
+        const addedUs = unionIds(us.ids, chanUs);
+        console.log(`US: セールチャンネル ${chanUs.length} 件 / 新規追加 ${addedUs} 件`);
+      } catch (e) {
+        console.log(`US: セールチャンネル取得失敗（MS一覧のみで継続）: ${e.message}`);
       }
-      console.log(`US: 総当たり発見済みアドオン: ${universeAddons.size} 件 / ID新規追加 ${addedUniUs} 件`);
+      if (jstDateOf(new Date()) <= '2026-12-18') {
+        try {
+          const bbfUs = await fetchChannelIds('en-US', 'US', 'BEYOND-BLACK-FRIDAY', 'BEYOND-BLACK-FRIDAY');
+          const addedBbfUs = unionIds(us.ids, bbfUs);
+          console.log(`US: Beyond Black Friday チャンネル ${bbfUs.length} 件 / 新規追加 ${addedBbfUs} 件`);
+        } catch (e) {
+          console.log(`US: Beyond Black Friday チャンネル取得失敗（他のソースで継続）: ${e.message}`);
+        }
+      }
+      if (!process.env.ADDON_US_SKIP) {
+        try {
+          const usParentSet = new Set(us.ids);
+          for (const g of usGp) usParentSet.add(g);
+          for (const k of Object.keys(extras)) usParentSet.add(k.toUpperCase());
+          let usParentIds = [...usParentSet];
+          if (process.env.ADDON_PARENTS_LIMIT) usParentIds = usParentIds.slice(0, Number(process.env.ADDON_PARENTS_LIMIT));
+          const usAddonIds = (await fetchAddonIds(usParentIds, 'en-US', 'US')).found;
+          const usIdSet0 = new Set(us.ids);
+          let addedUsAddon = 0;
+          for (const a of usAddonIds) {
+            usAddonSet.add(a);
+            if (!usIdSet0.has(a)) { usIdSet0.add(a); us.ids.push(a); addedUsAddon++; }
+          }
+          console.log(`US: DLC発見: 親 ${usParentIds.length} 件 / アドオン ${usAddonIds.size} 件 / ID新規追加 ${addedUsAddon} 件`);
+        } catch (e) {
+          console.log(`US: DLC発見に失敗（ゲームのみで継続）: ${e.message}`);
+        }
+      }
+      if (universeAddons.size) {
+        const usIdSet1 = new Set(us.ids);
+        let addedUniUs = 0;
+        for (const a of universeAddons) {
+          usAddonSet.add(a);
+          if (!usIdSet1.has(a)) { usIdSet1.add(a); us.ids.push(a); addedUniUs++; }
+        }
+        console.log(`US: 総当たり発見済みアドオン: ${universeAddons.size} 件 / ID新規追加 ${addedUniUs} 件`);
+      }
     }
     const usCat = await fetchCatalog(us.ids, 'en-US', 'US');
+    console.log(`DisplayCatalog(US): 対象 ${us.ids.length} 件 / 取得 ${usCat.size} 件（経過 ${elapsed()}）`);
     const built = [];
     let usDropped = 0;
     for (const id of us.ids) {
@@ -1252,7 +1391,7 @@ async function main() {
         const topUsCat = await fetchCatalog(missingTopUs, 'en-US', 'US');
         for (const [k, v] of topUsCat) usCat.set(k, v);
       }
-      const builtFreeUs = buildFreeItems([...topFreeUs.ids, ...us.ids], usCat, usCat, {
+      const builtFreeUs = buildFreeItems([...topFreeUs.ids, ...(freeCandidateUsIds ?? us.ids)], usCat, usCat, {
         currency: 'USD', localePath: 'en-US', addonSet: usAddonSet, gpSet: usGp, extras, gallery, topOrder: topFreeUs.ids,
       });
       if (builtFreeUs.length >= 10) freeUsItems = builtFreeUs;
@@ -2073,7 +2212,7 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
   html = html.replace(/var SNAP_DATE = "[^"]*";/, () => `var SNAP_DATE = "${today}";`);
 
   writeFileSync(INDEX, html);
-  console.log(`更新完了: ${newTs} 時点 / 掲載 ${jpItems.length} 件（PC ${pcItems.length} 件） / 新着 ${newCount} 件`);
+  console.log(`更新完了: ${newTs} 時点 / 掲載 ${jpItems.length} 件（PC ${pcItems.length} 件） / 新着 ${newCount} 件（総所要 ${elapsed()}）`);
 }
 
 main().catch((e) => { console.error('更新失敗:', e); process.exit(1); });
