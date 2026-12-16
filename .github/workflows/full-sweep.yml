@@ -17,6 +17,7 @@ env:
 concurrency:
   group: sale-update
   cancel-in-progress: false
+  queue: max
 
 jobs:
   update:
