@@ -934,6 +934,8 @@ function embedTrailerItems(html, trailers) {
 
 async function main() {
   let html = readFileSync(INDEX, 'utf8');
+  // XBOX実績チェックタブ（2026-12-17前倒し公開）
+  if (!html.includes('ach-check.js')) html = html.replace('</body>', '<script src="ach-check.js?v=20261217"></script>\n  </body>');
   const itemsSpan = extractArray(html, 'var ITEMS =');
   const oldItems = JSON.parse(itemsSpan.text);
   let oldUsItems = [];
