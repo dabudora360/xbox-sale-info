@@ -1,0 +1,28 @@
+name: Publish temp 20261217
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish index and bump ach-check version
+        run: |
+          set -eux
+          test -s index-revert-sale-store.html
+          size=$(stat -c%s index-revert-sale-store.html)
+          test "$size" -gt 1000000
+          grep -q 'ach-check.js?v=20261217k' scripts/update.mjs
+          grep -q '実績を表示' ach-check.js
+          mv -f index-revert-sale-store.html index.html
+          sed -i 's/ach-check\.js?v=20261217k/ach-check.js?v=20261217l/g' scripts/update.mjs
+          ! grep -q 'ach-check.js?v=20261217k' scripts/update.mjs
+          grep -q 'ach-check.js?v=20261217l' scripts/update.mjs
+          rm -f .github/workflows/publish-temp-20261217.yml
+          git config user.name "dabudora360"
+          git config user.email "dabudora360@users.noreply.github.com"
+          git add -A index.html index-revert-sale-store.html scripts/update.mjs .github/workflows/publish-temp-20261217.yml
+          git commit -m "Publish index (revert sale store button) and bump ach-check.js to v=20261217l"
+          git push
