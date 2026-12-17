@@ -42,7 +42,7 @@ jobs:
           for f in index.html price-history.json gp-history.json gallery.json bundles.json catalog-universe.json addon-universe.json; do
             if [ -f "$f" ]; then git add "$f"; fi
           done
-          if [ -d ach ]; then git add ach; fi
+          # ach/ 分割ファイルと ach-index.json はトップアップ／分割ワークフローが公開する（ここでは触らない）
           if git diff --cached --quiet; then
             echo '変更なし'
           else
