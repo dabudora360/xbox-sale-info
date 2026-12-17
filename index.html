@@ -96,7 +96,15 @@
       @media (max-width: 720px) { .controls { position: static; } }
       .menuwrap { margin-bottom: 8px; }
       .menubtn { padding: 8px 12px; font-size: 13.5px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-2); cursor: pointer; }
-      .controls.closed { display: none; }
+      @media (min-width: 721px) { .controls.closed { display: none; } }
+      /* スマホ: メニューを閉じてもタブとタイトル検索は常時表示し、他は折りたたむ */
+      @media (max-width: 720px) {
+        .controls.closed > *:not(.modetabs):not(.search) { display: none !important; }
+        body.menu-closed .newsTabs, body.menu-closed .newsFilters { display: none !important; }
+        body.menu-closed #achPanel > .ach-bar { display: none !important; }
+        .menuwrap { margin-bottom: 4px; }
+        .controls { padding-top: 8px; }
+      }
 
       .grid {
         display: grid;
@@ -1298,7 +1306,7 @@
         nextBtn.disabled = state.page >= pages;
       }
 
-      (function () { var btn = document.getElementById("menuBtn"); var ctl = document.getElementById("controls"); var open = true; try { var sv = localStorage.getItem("xbox-sale-menu"); if (sv) open = sv !== "closed"; else open = !(window.matchMedia && window.matchMedia("(max-width: 720px)").matches); } catch (e) {} function apply() { ctl.classList.toggle("closed", !open); btn.textContent = open ? "メニューを閉じる △" : "メニューを開く ▽"; btn.setAttribute("aria-expanded", open ? "true" : "false"); } btn.addEventListener("click", function () { open = !open; try { localStorage.setItem("xbox-sale-menu", open ? "open" : "closed"); } catch (e) {} apply(); }); apply(); })();
+      (function () { var btn = document.getElementById("menuBtn"); var ctl = document.getElementById("controls"); var open = true; try { var sv = localStorage.getItem("xbox-sale-menu"); if (sv) open = sv !== "closed"; else open = !(window.matchMedia && window.matchMedia("(max-width: 720px)").matches); } catch (e) {} function apply() { ctl.classList.toggle("closed", !open); document.body.classList.toggle("menu-closed", !open); btn.textContent = open ? "メニューを閉じる △" : "メニューを開く ▽"; btn.setAttribute("aria-expanded", open ? "true" : "false"); } btn.addEventListener("click", function () { open = !open; try { localStorage.setItem("xbox-sale-menu", open ? "open" : "closed"); } catch (e) {} apply(); }); apply(); })();
       // 第2回（12a）：Game Pass チェックタブ内の GP 関連ニュース枠（NEWS_ITEMS のクライアント側マッチ）
       function renderGpNews() {
         var box = document.getElementById("gpNewsBox");
