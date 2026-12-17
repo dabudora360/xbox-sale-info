@@ -4,7 +4,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261217f";
+  var VER = "20261217g";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -190,7 +190,7 @@
         })[0];
         rows.forEach(function (t) { if (t !== rep) { t._dup = true; t._rep = rep[0]; } });
       });
-      view.total = titles.filter(function (t) { return !t._dup; }).length;
+      view.total = titles.filter(function (t) { return !t._dup && t[3] > 0; }).length;
       view.updated = d.generated || "";
     });
   }
@@ -354,25 +354,15 @@
     });
   }
 
-  // 日本版/海外版で別扱いのスタックは実績数0でも表示する（2026-12-17孝太指示）。
-  // 判定: (JP)/(Japan)/日本版表記、または同プラットフォーム・同名で実績ありの別行が存在する0件行。
-  var stackKeys = null;
-  function stackKey(t) {
-    return t[6] + "|" + norm(String(t[1]).replace(/\(\s*(JP|Japan)\s*\)/gi, "").replace(/日本版/g, ""));
-  }
+  // 実績数0は例外なく非表示（2026-12-17孝太指示「実績0件は全部隠して」）。
+  // 例外は新着ゲーム（発売前）のみで、そちらは visibleTitle を使わず !_dup で判定する。
   function visibleTitle(t) {
     if (t._dup) return false; // 実績が同じ重複行は代表行だけ表示
-    if (t[3] > 0) return true;
-    if (/\(\s*(JP|Japan)\s*\)|日本版/i.test(t[1])) return true;
-    if (!stackKeys) {
-      stackKeys = {};
-      (titles || []).forEach(function (x) { if (x[3] > 0) stackKeys[stackKey(x)] = 1; });
-    }
-    return !!stackKeys[stackKey(t)];
+    return t[3] > 0;
   }
   function filtered() {
     var rows = titles.filter(function (t) {
-      if (!visibleTitle(t)) return false; // 実績数0は非表示（新着ゲームと日本版/海外版別扱いスタックは例外）
+      if (!visibleTitle(t)) return false; // 実績数0は全部非表示
       if (settings.platform !== "all" && t[6] !== settings.platform) return false;
       if (settings.badge === "sale" && !saleSet[t[0]]) return false;
       if (settings.badge === "gp" && !gpSet[t[0]]) return false;
