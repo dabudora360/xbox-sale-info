@@ -39,9 +39,15 @@ API負荷: 1 titleId = JP 1コール（変化時のみ EN 追加1コール）。
 import argparse
 import asyncio
 import datetime
+import html as html_mod
 import json
 import os
+import re
 import sys
+import time
+import unicodedata
+import urllib.parse
+import urllib.request
 from urllib.parse import parse_qs, urlparse
 
 os.environ.pop("no_proxy", None)
@@ -63,6 +69,7 @@ STATE_DIR = os.path.join(
     HOME, "workspace/goals/xbox-sale-information-page/hidden_files/ach-recheck")
 STATE = os.path.join(STATE_DIR, "state.json")
 RESULT = os.path.join(STATE_DIR, "last-run.json")
+QUEUE = os.path.join(STATE_DIR, "prerelease-queue.json")
 
 
 def icon_token(a):
@@ -123,12 +130,180 @@ def addon_update(old_list, new_list):
     return {"b": len(old_list), "bg": bg, "kind": "confirmed", "tier": "A"}
 
 
+# --- 発売前タイトルの実績リスト先行公開検知（2026-12-17 GRASS: The Game） ---
+# XCT.live はSPA＋推測API 404、サイトマップは463件のみで検知源に使えないため、
+# 既存ニュース収集と同じ Google News RSS（XboxAchievements/TrueAchievements）の
+# 「○○ Achievements」記事を候補とし、titleId は XCT ゲームページ
+# （xct.live/game/<titleId>/<slug>）を検索エンジン経由で特定する。
+# 特定できない候補は保留キューに残し翌日再試行する（1日最大10件）。
+
+def norm_title(t):
+    t = unicodedata.normalize("NFKC", t or "").lower()
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+def http_get(url, timeout=20):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(2000000).decode("utf-8", "ignore")
+
+
+def prerelease_candidates():
+    """ニュースRSSから「○○ Achievements」候補 {title: {n,g,source}} を抽出。"""
+    out = {}
+    for q, label in [("site:xboxachievements.com", "XboxAchievements"),
+                     ("site:trueachievements.com", "TrueAchievements")]:
+        url = ("https://news.google.com/rss/search?q=" + urllib.parse.quote(q)
+               + "&hl=en-US&gl=US&ceid=US:en")
+        try:
+            rss = http_get(url)
+        except Exception as e:  # noqa: BLE001
+            print("prerelease rss failed", label, type(e).__name__, flush=True)
+            continue
+        for item in re.findall(r"<item>([\s\S]*?)</item>", rss):
+            m = re.search(r"<title>([\s\S]*?)</title>", item)
+            if not m:
+                continue
+            title = html_mod.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()
+            title = re.sub(r"\s+-\s+[^-]+$", "", title)  # 末尾の媒体名を除去
+            mm = re.match(r"^(.+?)\s+Achievements(?:\s+List)?$", title)
+            if not mm:
+                continue
+            game = mm.group(1).strip()
+            if re.search(r"\b(dlc|update|expansion|season pass)\b", game, re.I):
+                continue
+            desc = html_mod.unescape(re.sub(r"<[^>]+>", " ", item))
+            cm = re.search(r"(\d+)\s+achievements?\s+worth\s+([\d,]+)", desc, re.I)
+            cand = out.setdefault(game, {"n": None, "g": None, "source": label})
+            if cm:
+                cand["n"] = int(cm.group(1))
+                cand["g"] = int(cm.group(2).replace(",", ""))
+        time.sleep(2)
+    return out
+
+
+def resolve_title_id(game):
+    """検索エンジン経由で XCT ゲームページから titleId を特定。取れなければ None。"""
+    slug = re.sub(r"[^a-z0-9]+", "-", norm_title(game)).strip("-")
+    try:  # XCT サイトマップ（463件のみだが一致すれば確実）
+        sm = http_get("https://xct.live/sitemap-games-1.xml")
+        m = re.search(r"xct\.live/game/(\d+)/" + re.escape(slug) + r"(?:<|/)", sm)
+        if m:
+            return m.group(1)
+    except Exception:  # noqa: BLE001
+        pass
+    q = urllib.parse.quote(f'site:xct.live/game "{game}"')
+    for url in (f"https://www.bing.com/search?q={q}",
+                f"https://html.duckduckgo.com/html/?q={q}"):
+        try:
+            body = http_get(url, timeout=15)
+        except Exception:  # noqa: BLE001
+            continue
+        body = urllib.parse.unquote(body)
+        for tid, found_slug in re.findall(r"xct\.live/game/(\d+)/([a-z0-9-]+)", body):
+            if found_slug == slug or slug in found_slug or found_slug in slug:
+                return tid
+        time.sleep(2)
+    return None
+
+
+def merge_synthetic(master):
+    """ストア登録済み（実pid）と同じ titleId の合成pid tid-<tid> を統合削除。"""
+    real_tids = {str(e["tid"]) for p, e in master.items()
+                 if e.get("tid") and not p.startswith("tid-")}
+    merged = [p for p, e in list(master.items())
+              if p.startswith("tid-") and str(e.get("tid")) in real_tids]
+    for p in merged:
+        del master[p]
+    return merged
+
+
+async def prerelease_scan(client, url, sem, master, today, dry_run, seed=None):
+    """候補抽出→既収録除外→titleId特定→公式API取得→公表値照合→合成pid追加。
+    戻り値: (追加pid一覧, newRecords, キュー状態dict)"""
+    queue = {}
+    if os.path.exists(QUEUE):
+        queue = json.load(open(QUEUE))
+    known = {norm_title(e.get("title")) for e in master.values()}
+    known_tids = {str(e["tid"]) for e in master.values() if e.get("tid")}
+    cands = prerelease_candidates()
+    if seed:
+        parts = seed.split("|")
+        cands[parts[0]] = {"n": int(parts[1]) if len(parts) > 1 else None,
+                           "g": int(parts[2]) if len(parts) > 2 else None,
+                           "source": "seed"}
+    for game, cand in cands.items():
+        if norm_title(game) in known:
+            queue.pop(game, None)
+            continue
+        entry = queue.setdefault(game, {"firstSeen": today, "tries": 0})
+        entry.update({k: v for k, v in cand.items() if v is not None})
+    added_pids, new_records = [], []
+    tried = 0
+    for game in sorted(queue, key=lambda g: queue[g].get("firstSeen", "")):
+        if tried >= 10:
+            break
+        entry = queue[game]
+        if entry.get("lastTry") == today and not seed:
+            continue
+        tried += 1
+        entry["lastTry"] = today
+        entry["tries"] = entry.get("tries", 0) + 1
+        tid = entry.get("tid") or resolve_title_id(game)
+        if not tid:
+            entry["reason"] = "titleId-unresolved"
+            print("prerelease pending (titleId unresolved):", game, flush=True)
+            continue
+        entry["tid"] = tid
+        if tid in known_tids:
+            del queue[game]
+            continue
+        try:
+            lst = await fetch_list(client, url, tid, sem)
+        except Exception as e:  # noqa: BLE001
+            entry["reason"] = f"fetch-failed:{type(e).__name__}"
+            print("prerelease fetch failed:", game, type(e).__name__, flush=True)
+            continue
+        g = sum(a[1] for a in lst)
+        if not lst or (entry.get("n") is not None
+                       and (len(lst) != entry["n"] or g != entry.get("g"))):
+            entry["reason"] = f"count-mismatch:{len(lst)}/{g}"
+            print("prerelease mismatch:", game, len(lst), g,
+                  "expected", entry.get("n"), entry.get("g"), flush=True)
+            continue
+        pid = f"tid-{tid}"
+        print("prerelease added:", game, pid, len(lst), g, flush=True)
+        if not dry_run:
+            en_lst = await fetch_list(client, url, tid, sem, lang="en-US")
+            en_pairs = [[a[0], a[2]] for a in en_lst]
+            if en_pairs == [[a[0], a[2]] for a in lst]:
+                en_pairs = None
+            master[pid] = {"tid": tid, "list": lst, "title": game, "img": "",
+                           "platform": "current", "fs": today, "prerelease": True}
+            if en_pairs:
+                master[pid]["en"] = en_pairs
+        added_pids.append(pid)
+        new_records.append({"pid": pid, "date": today})
+        del queue[game]
+    if not dry_run:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(QUEUE, "w") as f:
+            json.dump(queue, f, ensure_ascii=False, indent=1)
+    return added_pids, new_records, queue
+
+
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--batch", type=int, default=600)
     ap.add_argument("--priority-pids")
     ap.add_argument("--only-pids")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--no-prerelease", action="store_true",
+                    help="発売前タイトル先行検知を行わない")
+    ap.add_argument("--prerelease-only", action="store_true",
+                    help="先行検知だけ実行（検証用）")
+    ap.add_argument("--prerelease-seed",
+                    help="候補を手動投入 'タイトル|実績数|合計G'（検証用）")
     args = ap.parse_args()
     today = datetime.date.today().isoformat()
 
@@ -170,6 +345,7 @@ async def main():
     print(f"targets: {len(targets)} titleIds / all {len(tid_pids)}")
 
     changed_pids, added_records, new_records, addon_updates = [], [], [], {}
+    prerelease_added, merged_pids, queue = [], [], {}
     checked = 0
     stopped = None
     async with SignedSession() as session:
@@ -184,6 +360,21 @@ async def main():
         client = XboxLiveClient(mgr, language=DefaultXboxLiveLanguages.Japan)
         url = f"https://achievements.xboxlive.com/users/xuid({XUID})/achievements"
         sem = asyncio.Semaphore(4)
+
+        # ストア登録済みタイトルへの合成pid統合（先行追加分の後始末）
+        merged_pids = merge_synthetic(master)
+        if merged_pids:
+            print("prerelease merged into store pids:", merged_pids, flush=True)
+            changed_pids.extend(merged_pids)
+        # 発売前タイトルの実績リスト先行公開検知（1日最大10候補）
+        if not args.no_prerelease:
+            prerelease_added, pre_new, queue = await prerelease_scan(
+                client, url, sem, master, today, args.dry_run,
+                seed=args.prerelease_seed)
+            changed_pids.extend(prerelease_added)
+            new_records.extend(pre_new)
+        if args.prerelease_only:
+            targets = []
 
         async def worker(tid):
             nonlocal checked, stopped
@@ -255,7 +446,10 @@ async def main():
         with open(RESULT, "w") as f:
             json.dump({"date": today, "checked": checked, "stopped": stopped,
                        "changedPids": changed_pids, "addedRecords": added_records,
-                       "newRecords": new_records, "addonUpdates": addon_updates},
+                       "newRecords": new_records, "addonUpdates": addon_updates,
+                       "prereleaseAdded": prerelease_added,
+                       "mergedPids": merged_pids,
+                       "prereleaseQueue": queue},
                       f, ensure_ascii=False, indent=1)
     return 0
 
