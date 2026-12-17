@@ -455,7 +455,7 @@ async function fetchCatalog(ids, lang, market = 'JP') {
       for (const p of j.Products || []) {
         // 全件保持するとメモリを圧迫するため、使うフィールドだけ残す
         const lp0 = p.LocalizedProperties?.[0];
-        if (lp0) p.LocalizedProperties = [{ ProductTitle: lp0.ProductTitle, PublisherName: lp0.PublisherName, Images: lp0.Images }];
+        if (lp0) p.LocalizedProperties = [{ ProductTitle: lp0.ProductTitle, PublisherName: lp0.PublisherName, DeveloperName: lp0.DeveloperName, Images: lp0.Images }];
         if (p.MarketProperties?.length > 1) p.MarketProperties = [p.MarketProperties[0]];
         map.set(p.ProductId, p);
         if (!NO_COVER.has(p.ProductId)) {
@@ -935,7 +935,8 @@ function embedTrailerItems(html, trailers) {
 async function main() {
   let html = readFileSync(INDEX, 'utf8');
   // XBOX実績チェックタブ（2026-12-17前倒し公開）
-  if (!html.includes('ach-check.js')) html = html.replace('</body>', '<script src="ach-check.js?v=20261217"></script>\n  </body>');
+  if (!html.includes('ach-check.js')) html = html.replace('</body>', '<script src="ach-check.js?v=20261217c"></script>\n  </body>');
+  html = html.replace(/ach-check\.js\?v=[0-9a-zA-Z]+/, 'ach-check.js?v=20261217c');
   const itemsSpan = extractArray(html, 'var ITEMS =');
   const oldItems = JSON.parse(itemsSpan.text);
   let oldUsItems = [];
@@ -984,7 +985,35 @@ async function main() {
       if (fetchedTrailers.length >= 1) { html = embedTrailerItems(html, fetchedTrailers); console.log(`予告編: ${fetchedTrailers.length} 件`); }
       else console.log('予告編取得が 0 件のため前回分を維持します');
     } catch (e) { console.log(`予告編取得に失敗（前回分を維持）: ${e.message}`); }
-    writeFileSync(INDEX, html);
+    // 実績チェック用メタ（メーカー/開発元/発売日）とニュース「今週発売」用 ach-recent.json を更新
+  try {
+    const metaPath = join(ROOT, 'ach-meta.json');
+    let achMeta = { generated: today, meta: {} };
+    if (existsSync(metaPath)) { try { achMeta = JSON.parse(readFileSync(metaPath, 'utf8')); } catch { /* 壊れていたら作り直す */ } }
+    achMeta.meta = achMeta.meta || {};
+    let metaTouched = 0;
+    for (const [id, p] of ja) {
+      const lp = p?.LocalizedProperties?.[0] || {};
+      const rel = (p?.MarketProperties?.[0]?.OriginalReleaseDate || '').slice(0, 10);
+      const entry = [lp.PublisherName || '', lp.DeveloperName || '', rel && rel.slice(0, 4) < '2100' ? rel : ''];
+      if (entry.some(Boolean) && JSON.stringify(achMeta.meta[id]) !== JSON.stringify(entry)) { achMeta.meta[id] = entry; metaTouched++; }
+    }
+    achMeta.generated = today;
+    writeFileSync(metaPath, JSON.stringify(achMeta));
+    const idxPath = join(ROOT, 'ach-check-index.json');
+    if (existsSync(idxPath)) {
+      const idx = JSON.parse(readFileSync(idxPath, 'utf8'));
+      const from = new Date(Date.parse(today + 'T00:00:00Z') - 13 * 86400000).toISOString().slice(0, 10);
+      const recent = (idx.titles || [])
+        .filter((t) => t[6] === 'current' && achMeta.meta[t[0]] && achMeta.meta[t[0]][2] >= from && achMeta.meta[t[0]][2] <= today)
+        .map((t) => ({ id: t[0], t: t[1], img: t[2], pub: achMeta.meta[t[0]][0], dev: achMeta.meta[t[0]][1], dt: achMeta.meta[t[0]][2], n: t[3], g: t[4] }))
+        .sort((a, b) => String(b.dt).localeCompare(String(a.dt)));
+      writeFileSync(join(ROOT, 'ach-recent.json'), JSON.stringify({ generated: today, items: recent }));
+      console.log(`ach-meta更新: ${metaTouched} 件 / ach-recent: ${recent.length} 件`);
+    }
+  } catch (e) { console.log(`ach-meta更新に失敗（本体は継続）: ${e.message}`); }
+
+  writeFileSync(INDEX, html);
     console.log(`ニュース専用更新完了: ${newsItems.length} 件`);
     return;
   }
@@ -2237,13 +2266,10 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
   // 出典表記と件数メモ
   const setSpan = (id, value) => { html = html.replace(new RegExp(`(<span id="${id}">)[^<]*(</span>)`), `$1${value}$2`); };
   setSpan('srcName', '');
-  setSpan('srcRef', 'Microsoft Store 公式セールページ');
   setSpan('covTotal', fmtNum(total));
   setSpan('covDropped', fmtNum(dropped));
   setSpan('covKept', fmtNum(jpItems.length));
   setSpan('taCov', fmtNum(taCount));
-  html = html.replace(/<a id="srcLink" href="[^"]*"([^>]*)>[^<]*<\/a>/,
-    `<a id="srcLink" href="${DEALS_URL}"$1>Microsoft Store 公式セールページ</a>`);
 
   // 価格履歴の埋め込み（現在の掲載分のみ）とスナップショット日
   const histEmbed = {};
