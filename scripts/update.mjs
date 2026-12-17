@@ -5,7 +5,7 @@
 // 2. DisplayCatalog API で全件価格チェックし、割引>0 のものだけ掲載する
 // 3. index.html の ITEMS / PREV_IDS / 日時・件数・出典表記を差し替える
 // 4. 価格履歴（price-history.json）に今日の価格を記録し、グラフ用データを index.html へ埋め込む
-import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -2039,42 +2039,49 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
     else console.log(`ニュース取得が ${fetchedNews.length} 件と少ないため前回分を維持します`);
   } catch (e) { console.log(`ニュース取得に失敗（前回分を維持）: ${e.message}`); }
 
-  // 実績一覧の分割生成（2026-12-13 実績アート対応）:
-  // ach-lists.json（収集側の正本）はページに丸ごと読ませず、
-  // ゲームごとの ach/<productId>.json に分割してモーダルを開いた時だけ取得させる。
-  // カードの実績数/G表示は各アイテムへ ac: [実績数, 合計G] として埋め込む。
-  // NEWS_ONLY 実行はここへ到達する前に return するので生成しない。
+  // 実績一覧（2026-12-13 実績アート対応、2026-12-17 分割移行）:
+  // 公開物は ach/<productId>.json（ゲームごとの一覧、モーダルを開いた時だけ取得）と
+  // ach-index.json（{productId: [実績数, 合計G]}）のみ。マスター ach-lists.json は
+  // リポジトリに置かずキット側で保持し、分割は scripts/split-ach.mjs が行う。
+  // カードの実績数/G表示は ach-index.json から各アイテムへ ac: [実績数, 合計G] として埋め込む。
+  // NEWS_ONLY 実行はここへ到達する前に return するので処理しない。
   try {
-    const achLists = JSON.parse(readFileSync(join(ROOT, 'ach-lists.json'), 'utf8'));
-    // 同一titleIdの重複SKUは {"tid","ref":<代表pid>,"n","g"} で代表のlistを参照する
-    // （2026-12-14: 全文だと26.7MBでGitHub Webアップロードの25MB制限を超えたため重複を参照化）。
-    const resolveAchList = (entry, depth = 0) => {
-      if (!entry || depth > 5) return [];
-      if (Array.isArray(entry.list)) return entry.list;
-      if (entry.ref) return resolveAchList(achLists[entry.ref], depth + 1);
-      return [];
-    };
-    const achDir = join(ROOT, 'ach');
-    mkdirSync(achDir, { recursive: true });
-    const achCount = {};
-    let achFiles = 0;
-    for (const [pid, entry] of Object.entries(achLists)) {
-      const list = resolveAchList(entry);
-      if (list.length) {
-        let g = 0;
-        for (const a of list) g += a[1] || 0;
-        achCount[pid] = [list.length, g];
+    let achCount = null;
+    if (existsSync(join(ROOT, 'ach-index.json'))) {
+      achCount = JSON.parse(readFileSync(join(ROOT, 'ach-index.json'), 'utf8'));
+    } else {
+      // 移行前のフォールバック: マスターから分割生成と実績数集計を行う（旧方式）
+      const achLists = JSON.parse(readFileSync(join(ROOT, 'ach-lists.json'), 'utf8'));
+      // 同一titleIdの重複SKUは {"tid","ref":<代表pid>,"n","g"} で代表のlistを参照する
+      const resolveAchList = (entry, depth = 0) => {
+        if (!entry || depth > 5) return [];
+        if (Array.isArray(entry.list)) return entry.list;
+        if (entry.ref) return resolveAchList(achLists[entry.ref], depth + 1);
+        return [];
+      };
+      const achDir = join(ROOT, 'ach');
+      mkdirSync(achDir, { recursive: true });
+      achCount = {};
+      let achFiles = 0;
+      for (const [pid, entry] of Object.entries(achLists)) {
+        const list = resolveAchList(entry);
+        if (list.length) {
+          let g = 0;
+          for (const a of list) g += a[1] || 0;
+          achCount[pid] = [list.length, g];
+        }
+        if (/^[0-9A-Za-z]{12}$/.test(pid)) {
+          writeFileSync(join(achDir, pid + '.json'), JSON.stringify({ list }));
+          achFiles++;
+        }
       }
-      if (/^[0-9A-Za-z]{12}$/.test(pid)) {
-        writeFileSync(join(achDir, pid + '.json'), JSON.stringify({ list }));
-        achFiles++;
+      // 正本から消えたゲームの分割ファイルは残さない
+      for (const f of readdirSync(achDir)) {
+        if (f.endsWith('.json') && !Object.prototype.hasOwnProperty.call(achLists, f.slice(0, -5))) {
+          unlinkSync(join(achDir, f));
+        }
       }
-    }
-    // 正本から消えたゲームの分割ファイルは残さない
-    for (const f of readdirSync(achDir)) {
-      if (f.endsWith('.json') && !Object.prototype.hasOwnProperty.call(achLists, f.slice(0, -5))) {
-        unlinkSync(join(achDir, f));
-      }
+      console.log(`実績一覧分割（旧方式）: ach/ に ${achFiles} ファイル生成`);
     }
     const applyAc = (arr) => {
       if (!Array.isArray(arr)) return;
@@ -2089,9 +2096,9 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
      gpSoonItems, oldGpSoon, ubipItems, oldUbipItems].forEach(applyAc);
     // taCov は従来クライアント表示（JP掲載分のうち公式リスト or TAデータがある件数）に合わせる
     taCount = jpItems.filter((it) => it.ac || it.x).length;
-    console.log(`実績一覧分割: ach/ に ${achFiles} ファイル生成 / 実績数埋め込み ${Object.keys(achCount).length} ゲーム`);
+    console.log(`実績数埋め込み: ach-index ${Object.keys(achCount).length} ゲーム`);
   } catch (e) {
-    console.log(`実績一覧の分割生成に失敗（セール本体は継続）: ${e.message}`);
+    console.log(`実績数の埋め込みに失敗（セール本体は継続）: ${e.message}`);
   }
 
   // PREV_IDS ← 差し替え前の ITEMS のID一覧
