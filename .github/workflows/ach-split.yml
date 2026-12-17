@@ -35,7 +35,8 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add -A ach ach-index.json ach-lists.json ach-lists.json.gz
+          git add -A ach ach-index.json
+          for f in ach-lists.json ach-lists.json.gz; do git add -A -- "$f" 2>/dev/null || true; done
           if git diff --cached --quiet; then
             echo '変更なし'
           else
