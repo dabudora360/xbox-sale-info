@@ -5,7 +5,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261217o";
+  var VER = "20261217p";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -487,7 +487,8 @@
         return;
       }
       body.innerHTML = '<div class="ach-cards">' + items.map(function (x) {
-        var extra = '<div style="font-size:12px;color:var(--ink-2)">' + daysAgo(x.date) + '</div>';
+        // 日付（○日前）は新着実績のみ。追加実績には日付を付けない（2026-12-17指示）
+        var extra = kind === "new" ? '<div style="font-size:12px;color:var(--ink-2)">' + daysAgo(x.date) + '</div>' : "";
         return cardHtml(byPid[x.pid], extra);
       }).join("") + '</div>';
       bindRows(body);
@@ -691,7 +692,7 @@
             '<div class="' + (blur ? "ach-blur" : "") + '" data-unblur="1"><div class="nm">' + esc(nameOf(i)) +
             (settings.lang !== "en" && enName && enName !== a[0] ? '<span class="ach-enname">' + esc(enName) + '</span>' : "") +
             (secret ? ' <span class="ach-badge">シークレット</span>' : "") +
-            (addedDate ? ' <span class="ach-badge">追加実績 ' + esc(addedDate) + ((addedInfo.dlc && addedInfo.dlc[a[0]]) ? '／' + esc(addedInfo.dlc[a[0]]) : '') + '</span>'
+            (addedDate ? ' <span class="ach-badge">追加実績' + ((addedInfo.dlc && addedInfo.dlc[a[0]]) ? '／' + esc(addedInfo.dlc[a[0]]) : '') + '</span>'
               : isAddon ? ' <span class="ach-badge">' + "追加実績" + '</span>' : "") + '</div>' +
             (descOf(i) ? '<div class="ds">' + esc(descOf(i)) + '</div>' : "") +
             '<div class="meta"><span class="ach-g">' + a[1] + 'G</span>' +
