@@ -1,10 +1,11 @@
 /* XBOX実績チェックタブ (2026-12-17 前倒し公開)
    データ: ach-check-index.json (タイトル一覧) / ach/<pid>.json (実績一覧) /
-           ach-names.json (実績名検索用・遅延読込) / ach-changes.json (新着・追加、無ければ空)
+           ach-names.json (実績名検索用・遅延読込) / ach-changes.json (新着・追加、無ければ空) /
+           ach-addon.json (過去分の追加実績区分: 推定/TA確定、無ければクライアント推定のみ)
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261217l";
+  var VER = "20261217m";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -208,6 +209,36 @@
       view.updated = d.generated || "";
     });
   }
+  var addon = null;       // pid -> {b:本体件数, bg:本体G, kind:"est"|"confirmed"|"none", tier}
+  function loadAddon() {
+    if (addon) return Promise.resolve();
+    return fetchJson("ach-addon.json?v=" + VER).then(function (d) { addon = d.titles || {}; })
+      .catch(function () { addon = {}; });
+  }
+  // 過去分の追加実績区分（2026-12-17孝太承認）。現行機のみ、360/WP/GFWLは対象外。
+  // ach-addon.json があればそれを正とし、無ければ累計1000G推定をその場で計算する:
+  // 合計1000G超で累計がちょうど1000Gに到達し、合計3000G以下かつ境界位置3割以上の場合のみ
+  // 到達点以降を「追加（推定）」とする（A:合計2000G以下 / B:2001〜3000G）。
+  // 合計3000G超・境界3割未満（C）と1000G跨ぎは推定しない（TA確定分のみ ach-addon.json で表示）。
+  function addonInfo(t, list) {
+    if (!t || t[6] !== "current") return null;
+    var e = addon && addon[t[0]];
+    if (e) return e.kind === "none" ? null : e;
+    if (!list || !list.length) return null;
+    var total = 0, i;
+    for (i = 0; i < list.length; i++) total += list[i][1] || 0;
+    if (total <= 1000 || total > 3000) return null;
+    var cum = 0;
+    for (i = 0; i < list.length; i++) {
+      cum += list[i][1] || 0;
+      if (cum === 1000) {
+        if ((i + 1) / list.length < 0.3) return null;
+        return { b: i + 1, bg: 1000, kind: "est", tier: total <= 2000 ? "A" : "B" };
+      }
+      if (cum > 1000) return null;
+    }
+    return null;
+  }
   function loadChanges() {
     if (changes) return Promise.resolve();
     return fetchJson("ach-changes.json?v=" + VER).then(function (d) { changes = d; })
@@ -327,7 +358,10 @@
     return parts.length ? '<div class="ach-maker">' + parts.join(' ／ ') + '</div>' : "";
   }
   function countsHtml(t) {
-    return '<div class="ach-counts"><span>実績数 ' + t[3] + (t[5] ? '（シークレット実績 ' + t[5] + '）' : '') + '</span><span>合計 ' + t[4].toLocaleString() + 'G</span>' +
+    var e = addon && addon[t[0]];
+    var brk = (e && e.kind !== "none" && e.b < t[3])
+      ? '<span>本体' + e.b + '件/' + e.bg.toLocaleString() + 'G＋追加' + (t[3] - e.b) + '件/' + (t[4] - e.bg).toLocaleString() + 'G' + (e.kind === "est" ? '（推定）' : '') + '</span>' : "";
+    return '<div class="ach-counts"><span>実績数 ' + t[3] + (t[5] ? '（シークレット実績 ' + t[5] + '）' : '') + '</span><span>合計 ' + t[4].toLocaleString() + 'G</span>' + brk +
       '<span>' + addedCountText(t) + (t[3] === 0 ? "実績なし／未収集" : "") + '</span></div>';
   }
   function actsHtml(t, isCard) {
@@ -603,9 +637,10 @@
     if (t && t._rep && byPid[t._rep]) t = byPid[t._rep];
     if (!t) { body.innerHTML = '<div class="ach-empty">タイトルが見つかりませんでした。</div>'; return; }
     body.innerHTML = '<div class="ach-empty">実績一覧を読み込み中…</div>';
-    Promise.all([loadList(t[0]), loadChanges()]).then(function (r) {
+    Promise.all([loadList(t[0]), loadChanges(), loadAddon()]).then(function (r) {
       var list = r[0].list, enList = r[0].en;
       var addedInfo = addedMap()[t[0]];
+      var addonE = addonInfo(t, list); // 過去分の追加区分（推定/確定）。検知分（addedInfo）とは別枠
       var nameOf = function (i) { return settings.lang === "en" && enList && enList[i] ? enList[i][0] : list[i][0]; };
       var descOf = function (i) { return settings.lang === "en" && enList && enList[i] ? enList[i][1] : list[i][2]; };
       var hasRarity = list.some(function (a) { return a.length > 5 && a[5] != null; });
@@ -625,7 +660,9 @@
       document.getElementById("achPoster").addEventListener("click", function () { view.poster = !view.poster; render(); });
       function textAll() {
         return titleOf(t) + "（実績" + t[3] + "件／合計" + t[4] + "G）\n" + list.map(function (a, i) {
-          return nameOf(i) + "（" + a[1] + "G）" + (descOf(i) ? " - " + descOf(i) : "");
+          var mark = (addedInfo && addedInfo.names[a[0]]) ? "［追加実績］"
+            : (addonE && i >= addonE.b) ? (addonE.kind === "est" ? "［追加（推定）］" : "［追加実績］") : "";
+          return mark + nameOf(i) + "（" + a[1] + "G）" + (descOf(i) ? " - " + descOf(i) : "");
         }).join("\n");
       }
       document.getElementById("achCopy").addEventListener("click", function () {
@@ -657,8 +694,11 @@
           var blur = secret && settings.secret === "blur";
           var rarity = a.length > 5 && a[5] != null ? a[5] : null;
           var addedDate = addedInfo && addedInfo.names[a[0]];
-          if (addedInfo && !(sel && sel.value === "rare")) {
-            var grp = addedDate ? "追加実績（DLC等で追加）" : "本体・既存実績";
+          var isAddon = !addedDate && addonE && i >= addonE.b;
+          if ((addedInfo || addonE) && !(sel && sel.value === "rare")) {
+            var grp = addedDate ? "追加実績（DLC等で追加）"
+              : isAddon ? (addonE.kind === "est" ? "追加実績（推定）" : "追加実績（DLC等で追加）")
+              : "本体・既存実績";
             if (grp !== lastGroup) { out += '<div class="ach-group">' + grp + '</div>'; lastGroup = grp; }
           }
           var taQ = encodeURIComponent((settings.lang === "en" ? (enName || nameOf(i)) : (enName || a[0])) + " " + (settings.lang === "en" ? (t[8] || enTitle[t[0]] || t[1]) : (enTitle[t[0]] || t[1])));
@@ -668,7 +708,8 @@
             '<div class="' + (blur ? "ach-blur" : "") + '" data-unblur="1"><div class="nm">' + esc(nameOf(i)) +
             (settings.lang !== "en" && enName && enName !== a[0] ? '<span class="ach-enname">' + esc(enName) + '</span>' : "") +
             (secret ? ' <span class="ach-badge">シークレット</span>' : "") +
-            (addedDate ? ' <span class="ach-badge">追加実績 ' + esc(addedDate) + ((addedInfo.dlc && addedInfo.dlc[a[0]]) ? '／' + esc(addedInfo.dlc[a[0]]) : '') + '</span>' : "") + '</div>' +
+            (addedDate ? ' <span class="ach-badge">追加実績 ' + esc(addedDate) + ((addedInfo.dlc && addedInfo.dlc[a[0]]) ? '／' + esc(addedInfo.dlc[a[0]]) : '') + '</span>'
+              : isAddon ? ' <span class="ach-badge">' + (addonE.kind === "est" ? "追加（推定）" : "追加実績") + '</span>' : "") + '</div>' +
             (descOf(i) ? '<div class="ds">' + esc(descOf(i)) + '</div>' : "") +
             '<div class="meta"><span class="ach-g">' + a[1] + 'G</span>' +
             (rarity != null ? '<span class="' + (rarity <= 10 ? "ach-rare" : "") + '">' + (rarity <= 10 ? "◆ " : "") + '解除率 ' + rarity + '%</span>' : "") +
@@ -699,7 +740,7 @@
     panel.querySelectorAll("[data-act]").forEach(function (b) {
       b.classList.toggle("on", b.getAttribute("data-act") === view.kind);
     });
-    Promise.all([loadIndex(), loadChanges(), loadMeta()]).then(function () {
+    Promise.all([loadIndex(), loadChanges(), loadMeta(), loadAddon()]).then(function () {
       if (view.kind === "title") renderTitle(body);
       else if (view.kind === "new" || view.kind === "added") renderChanges(body, view.kind);
       else if (["upcoming", "released", "maker", "dev"].indexOf(view.kind) >= 0) renderMetaList(body, view.kind);
