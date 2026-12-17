@@ -2072,9 +2072,9 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
 
   // 実績一覧（2026-12-13 実績アート対応、2026-12-17 分割移行）:
   // 公開物は ach/<productId>.json（ゲームごとの一覧、モーダルを開いた時だけ取得）と
-  // ach-index.json（{productId: [実績数, 合計G]}）のみ。マスター ach-lists.json は
+  // ach-index.json（{productId: [実績数, 合計G, 独自スコア?]}）のみ。マスター ach-lists.json は
   // リポジトリに置かずキット側で保持し、分割は scripts/split-ach.mjs が行う。
-  // カードの実績数/G表示は ach-index.json から各アイテムへ ac: [実績数, 合計G] として埋め込む。
+  // カードの実績数/G/独自スコア表示は ach-index.json から各アイテムへ ac として埋め込む。
   // NEWS_ONLY 実行はここへ到達する前に return するので処理しない。
   try {
     let achCount = null;
@@ -2132,10 +2132,11 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
     console.log(`実績数の埋め込みに失敗（セール本体は継続）: ${e.message}`);
   }
 
-  // HowLongToBeat 時間（2026-12-17 追加）: TAコンプ時間が無いアイテムへの代替表示用。
+  // HowLongToBeat 時間（2026-12-17 追加、同日HLTB統一）: コンプ時間はHLTBを正とし、
+  // TA時間があっても埋め込む（表示・フィルタ側でHLTB優先、HLTB未取得のみTA時間を暫定表示）。
   // hltb-extras.json は {productId: [メインH, メイン+サブH, コンプH, hltbId]} で
   // scripts/fetch_hltb.py（トップアップ時にスクリプト実行、トークンほぼゼロ）が更新する。
-  // TA時間が取れているアイテムと DLC には付けない（TA表示が優先）。
+  // DLC には付けない。
   try {
     let hltbExtras = {};
     try { hltbExtras = JSON.parse(readFileSync(join(ROOT, 'hltb-extras.json'), 'utf8')); } catch { hltbExtras = {}; }
@@ -2145,8 +2146,7 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
       for (const it of arr) {
         if (!it) continue;
         const hl = hltbExtras[it.id];
-        const hasTaTime = it.x && it.x[2] != null;
-        if (hl && !it.dlc && !hasTaTime && hl.some((v, i) => i < 3 && v != null)) {
+        if (hl && !it.dlc && hl.some((v, i) => i < 3 && v != null)) {
           if (!it.hl) hltbCount++;
           it.hl = hl;
         } else {

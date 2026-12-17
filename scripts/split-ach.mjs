@@ -3,7 +3,7 @@
 //   ach/<key>.json        ゲームごとの一覧（ref は解決済み。key はストア productId、
 //                          360/WP/GFWL は x360-<HEX> / wp-<HEX> / gfwl-<HEX> の合成キー）
 //   ach/<key>.en.json     英語の名前+説明（JPと同一のタイトルは作らない）
-//   ach-index.json        {productId: [実績数, 合計G]}（ストア分のみ、空リストは含めない）
+//   ach-index.json        {productId: [実績数, 合計G, 独自スコア?]}（ストア分のみ、空リストは含めない）
 //   ach-check-index.json  XBOX実績チェック用タイトル一覧
 //   ach-names.json        実績名検索用（タイトルごとにグループ化）
 //   ach-changes.json      新着・追加（無ければベースライン空で新規作成、既存は上書きしない）
@@ -64,6 +64,27 @@ const STORE_PID_RE = /^[0-9A-Za-z]{12}$/;
 const achDir = join(outRoot, 'ach');
 mkdirSync(achDir, { recursive: true });
 
+
+// 独自スコア（2026-12-17）: 解除率（実績配列 index5, %）から算出。
+// m = min(5, sqrt(100/解除率))、解除率0は上限5、欠損は m=1。
+// 累計1,000G超（追加実績想定）は上乗せを3割に抑える m' = 1+(m-1)*0.3。
+// 解除率カバーが合計Gの80%未満なら null（未収集として暫定表示に回す）。
+const ownScore = (list) => {
+  let totalG = 0, coveredG = 0;
+  for (const a of list) { totalG += a[1] || 0; if (a[5] != null) coveredG += a[1] || 0; }
+  if (!totalG || coveredG < totalG * 0.8) return null;
+  let cum = 0, score = 0;
+  for (const a of list) {
+    const g = a[1] || 0;
+    const r = a[5];
+    const m = r == null ? 1 : (r <= 0 ? 5 : Math.min(5, Math.sqrt(100 / r)));
+    const baseG = Math.max(0, Math.min(g, 1000 - cum));
+    cum += g;
+    score += baseG * m + (g - baseG) * (1 + (m - 1) * 0.3);
+  }
+  return Math.round(score);
+};
+
 const index = {};
 let totalAch = 0;
 for (const [pid, entry] of Object.entries(achLists)) {
@@ -72,7 +93,8 @@ for (const [pid, entry] of Object.entries(achLists)) {
   if (list.length && STORE_PID_RE.test(pid)) {
     let g = 0;
     for (const a of list) g += a[1] || 0;
-    index[pid] = [list.length, g];
+    const os = ownScore(list);
+    index[pid] = os != null ? [list.length, g, os] : [list.length, g];
   }
 }
 
