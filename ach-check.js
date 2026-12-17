@@ -4,9 +4,9 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261217";
+  var VER = "20261217b";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
-  var settings = { secret: "blur", sort: "new", platform: "all", badge: "all" };
+  var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
   function saveSettings() { try { localStorage.setItem(LS.set, JSON.stringify(settings)); } catch (e) {} }
   function lsGet(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
@@ -63,6 +63,9 @@
     "#achArt img{max-width:92vw;max-height:78vh;border-radius:10px}",
     "#achArt .cap{color:#fff;font-weight:700;text-align:center;padding:0 12px}",
     "#achArt .nav{display:flex;gap:10px}",
+    ".ach-enname{color:var(--ink-3);font-size:12px;font-weight:400;margin-left:6px}",
+    ".ach-group{font-weight:700;margin:14px 0 4px;color:var(--ink-2)}",
+    ".ach-other{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}",
     "@media(max-width:560px){.ach-row img.pkg,.ach-row .noimg{width:72px;height:72px}}"
   ].join("\n");
   document.head.appendChild(css);
@@ -117,10 +120,22 @@
   }
   function loadList(pid) {
     if (listCache[pid]) return Promise.resolve(listCache[pid]);
-    return fetchJson("ach/" + encodeURIComponent(pid) + ".json").then(function (d) {
-      var l = (d && d.list) || [];
-      listCache[pid] = l; return l;
+    var jp = fetchJson("ach/" + encodeURIComponent(pid) + ".json").then(function (d) { return (d && d.list) || []; });
+    var en = fetchJson("ach/" + encodeURIComponent(pid) + ".en.json").then(function (d) { return (d && d.list) || null; }).catch(function () { return null; });
+    return Promise.all([jp, en]).then(function (r) {
+      var v = { list: r[0], en: r[1] };
+      listCache[pid] = v; return v;
     });
+  }
+  function addedMap() {
+    var m = {};
+    if (!changes) return m;
+    (changes.added || []).forEach(function (x) {
+      if (!within100(x.date)) return;
+      m[x.pid] = m[x.pid] || { count: 0, names: {} };
+      (x.ach || []).forEach(function (n) { m[x.pid].names[n] = x.date; m[x.pid].count++; });
+    });
+    return m;
   }
   function daysAgo(dateStr) {
     var d = new Date(dateStr); if (isNaN(d)) return "";
@@ -137,6 +152,8 @@
       '<button type="button" class="ach-btn" data-act="recent">最近見た</button>' +
       '<label style="font-size:13px;color:var(--ink-2)">シークレット実績 <select id="achSecret">' +
       '<option value="hide">隠す</option><option value="blur">ぼかしてタップで開く</option><option value="show">表示</option></select></label>' +
+      '<label style="font-size:13px;color:var(--ink-2)">言語 <select id="achLang">' +
+      '<option value="ja">日本語</option><option value="en">English</option></select></label>' +
       '<span class="sp"></span>' +
       '<button type="button" class="ach-btn" data-act="gacha">実績10連ガチャ</button></div>' +
       '<div class="ach-search">' +
@@ -158,11 +175,13 @@
   }
   function bindHeader() {
     document.getElementById("achSecret").value = settings.secret;
+    document.getElementById("achLang").value = settings.lang;
     document.getElementById("achSort").value = settings.sort;
     document.getElementById("achPlat").value = settings.platform;
     document.getElementById("achBadge").value = settings.badge;
     document.getElementById("achMode").value = view.mode;
     document.getElementById("achSecret").addEventListener("change", function (e) { settings.secret = e.target.value; saveSettings(); render(); });
+    document.getElementById("achLang").addEventListener("change", function (e) { settings.lang = e.target.value; saveSettings(); render(); });
     document.getElementById("achSort").addEventListener("change", function (e) { settings.sort = e.target.value; saveSettings(); view.shown = 100; render(); });
     document.getElementById("achPlat").addEventListener("change", function (e) { settings.platform = e.target.value; saveSettings(); view.shown = 100; render(); });
     document.getElementById("achBadge").addEventListener("change", function (e) { settings.badge = e.target.value; saveSettings(); view.shown = 100; render(); });
@@ -190,10 +209,24 @@
   }
   function badges(t) {
     var b = "";
-    if (saleSet[t[0]]) b += '<span class="ach-badge sale">セール中</span>';
-    if (gpSet[t[0]]) b += '<span class="ach-badge gp">Game Pass</span>';
+    if (saleSet[t[0]]) b += '<button type="button" class="ach-badge sale" data-goto="modeSale" style="cursor:pointer;background:none">セール中</button>';
+    if (gpSet[t[0]]) b += '<button type="button" class="ach-badge gp" data-goto="modeGp" style="cursor:pointer;background:none">Game Pass</button>';
     if (t[6] && t[6] !== "current") b += '<span class="ach-badge">' + esc({ "360": "Xbox 360", wp: "Windows Phone", gfwl: "GFWL" }[t[6]] || t[6]) + '</span>';
     return b ? '<div class="ach-badges">' + b + '</div>' : "";
+  }
+  function addedCountText(t) {
+    var m = addedMap()[t[0]];
+    return m && m.count ? "追加実績 " + m.count + " " : "";
+  }
+  function otherLinks(t) {
+    var h = "";
+    if (!t[6] || t[6] === "current") {
+      h += '<a class="ach-btn" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.xbox.com/ja-JP/games/store/_/' + esc(t[0]) + '">ストアで見る</a>';
+    }
+    h += '<a class="ach-btn" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.trueachievements.com/searchresults.aspx?search=' + encodeURIComponent(enTitle[t[0]] || t[1]) + '">TAで検索</a>';
+    if (saleSet[t[0]]) h += '<button type="button" class="ach-btn" data-goto="modeSale">セールチェックへ</button>';
+    if (gpSet[t[0]]) h += '<button type="button" class="ach-btn" data-goto="modeGp">Game Pass チェックへ</button>';
+    return h;
   }
   function rowHtml(t, extra) {
     var pins = lsGet(LS.pin, []);
@@ -203,15 +236,27 @@
       '<div class="body"><div class="ttl">' + esc(t[1]) + '</div>' + badges(t) +
       (extra || "") +
       '<div class="ach-counts"><span>実績数 ' + t[3] + '</span><span>合計 ' + t[4].toLocaleString() + 'G</span>' +
-      '<span>シークレット ' + t[5] + '</span><span>' + (t[3] === 0 ? "実績なし／未収集" : "") + '</span></div>' +
+      '<span>シークレット ' + t[5] + '</span><span>' + addedCountText(t) + (t[3] === 0 ? "実績なし／未収集" : "") + '</span></div>' +
       '<div class="acts"><button type="button" class="ach-btn ach-big" data-open="' + esc(t[0]) + '">実績一覧</button>' +
       '<button type="button" class="ach-btn" data-pin="' + esc(t[0]) + '">' + (pinned ? "ピン留め解除" : "ピン留め") + '</button>' +
-      '<a class="ach-btn" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.xbox.com/ja-JP/games/store/_/' + esc(t[0]) + '">その他（ストア）</a>' +
-      '</div></div></div>';
+      '<button type="button" class="ach-btn" data-other="' + esc(t[0]) + '">その他</button>' +
+      '</div><div class="ach-other" data-otherbox="' + esc(t[0]) + '" hidden>' + otherLinks(t) + '</div></div></div>';
   }
   function bindRows(body) {
     body.querySelectorAll("[data-open]").forEach(function (b) {
       b.addEventListener("click", function () { openTitle(b.getAttribute("data-open"), -1); });
+    });
+    body.querySelectorAll("[data-other]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var box = body.querySelector('[data-otherbox="' + b.getAttribute("data-other") + '"]');
+        if (box) box.hidden = !box.hidden;
+      });
+    });
+    body.querySelectorAll("[data-goto]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var el = document.getElementById(b.getAttribute("data-goto"));
+        if (el) el.click();
+      });
     });
     body.querySelectorAll("[data-pin]").forEach(function (b) {
       b.addEventListener("click", function () {
@@ -258,7 +303,17 @@
     p.then(function () {
       var hits = [];
       for (var i = 0; i < namesData.length && hits.length < 300; i++) {
-        if (matchAll(namesData[i][0], view.q)) hits.push(namesData[i]);
+        var g = namesData[i];
+        if (typeof g[0] === "string") { // 旧形式 [名前, titleIndex, achIndex]
+          if (matchAll(g[0], view.q)) hits.push(g);
+          continue;
+        }
+        var ti = g[0], jp = g[1] || [], en = g[2] || [];
+        for (var j = 0; j < jp.length && hits.length < 300; j++) {
+          if (matchAll(jp[j], view.q) || (en[j] && matchAll(en[j], view.q))) {
+            hits.push([settings.lang === "en" && en[j] ? en[j] : jp[j], ti, j]);
+          }
+        }
       }
       var html = '<p style="color:var(--ink-2);font-size:13px">' + hits.length + '件ヒット' + (hits.length >= 300 ? "（300件まで表示）" : "") + '</p>';
       if (!hits.length) html += '<div class="ach-empty">条件に合う実績がありませんでした。</div>';
@@ -313,15 +368,20 @@
     var pool = titles.filter(function (t) { return t[3] > 0; });
     var picks = [];
     for (var i = 0; i < 10; i++) picks.push(pool[Math.floor(Math.random() * pool.length)]);
-    Promise.all(picks.map(function (t) { return loadList(t[0]).catch(function () { return []; }); })).then(function (lists) {
+    Promise.all(picks.map(function (t) { return loadList(t[0]).catch(function () { return { list: [], en: null }; }); })).then(function (lists) {
       var html = '<div class="ach-bar"><strong>実績10連ガチャ</strong><button type="button" class="ach-btn" id="achGachaAgain">もう一度引く</button></div>';
       picks.forEach(function (t, i) {
-        var l = lists[i];
-        if (!l.length) return;
-        var a = l[Math.floor(Math.random() * l.length)];
+        var l = lists[i].list, en = lists[i].en;
+        var cand = l.map(function (a, j) { return j; }).filter(function (j) {
+          return !(settings.secret === "hide" && l[j][4]);
+        });
+        if (!cand.length) return;
+        var ai = cand[Math.floor(Math.random() * cand.length)];
+        var a = l[ai];
+        var aName = settings.lang === "en" && en && en[ai] ? en[ai][0] : a[0];
         html += '<div class="ach-item">' +
-          (a[3] ? '<img class="ic" loading="lazy" data-art="' + esc(iconUrl(a[3], 0)) + '" data-cap="' + esc(a[0]) + '" src="' + esc(iconUrl(a[3], 128)) + '" alt="">' : "") +
-          '<div><div class="nm" data-open2="' + esc(t[0]) + '">' + esc(a[0]) + '</div>' +
+          (a[3] ? '<img class="ic" loading="lazy" data-art="' + esc(iconUrl(a[3], 0)) + '" data-cap="' + esc(aName) + '" src="' + esc(iconUrl(a[3], 128)) + '" alt="">' : "") +
+          '<div><div class="nm" data-open2="' + esc(t[0]) + '">' + esc(aName) + '</div>' +
           '<div class="meta"><span class="ach-g">' + a[1] + 'G</span><span>' + esc(t[1]) + '</span></div></div></div>';
       });
       body.innerHTML = html;
@@ -370,7 +430,11 @@
     var t = byPid[view.pid];
     if (!t) { body.innerHTML = '<div class="ach-empty">タイトルが見つかりませんでした。</div>'; return; }
     body.innerHTML = '<div class="ach-empty">実績一覧を読み込み中…</div>';
-    loadList(t[0]).then(function (list) {
+    Promise.all([loadList(t[0]), loadChanges()]).then(function (r) {
+      var list = r[0].list, enList = r[0].en;
+      var addedInfo = addedMap()[t[0]];
+      var nameOf = function (i) { return settings.lang === "en" && enList && enList[i] ? enList[i][0] : list[i][0]; };
+      var descOf = function (i) { return settings.lang === "en" && enList && enList[i] ? enList[i][1] : list[i][2]; };
       var hasRarity = list.some(function (a) { return a.length > 5 && a[5] != null; });
       var html = '<div class="ach-bar"><button type="button" class="ach-btn" id="achBack">← 一覧に戻る</button></div>' + rowHtml(t) +
         '<div class="ach-search"><input type="search" id="achInQ" placeholder="この一覧内を検索" autocomplete="off">' +
@@ -381,8 +445,8 @@
       bindRows(body);
       document.getElementById("achBack").addEventListener("click", function () { view.kind = "list"; view.pid = null; view.hl = -1; pushHash(); render(); });
       function textAll() {
-        return t[1] + "（実績" + t[3] + "件／合計" + t[4] + "G）\n" + list.map(function (a) {
-          return a[0] + "（" + a[1] + "G）" + (a[2] ? " - " + a[2] : "");
+        return t[1] + "（実績" + t[3] + "件／合計" + t[4] + "G）\n" + list.map(function (a, i) {
+          return nameOf(i) + "（" + a[1] + "G）" + (descOf(i) ? " - " + descOf(i) : "");
         }).join("\n");
       }
       document.getElementById("achCopy").addEventListener("click", function () {
@@ -404,18 +468,28 @@
           return rx - ry;
         });
         var out = "";
+        var lastGroup = null;
         order.forEach(function (i) {
           var a = list[i];
-          if (q && !matchAll(a[0] + " " + (a[2] || ""), q)) return;
+          var enName = enList && enList[i] ? enList[i][0] : "";
+          if (q && !matchAll(a[0] + " " + (a[2] || "") + " " + enName, q)) return;
           var secret = a.length > 4 && a[4];
           if (secret && settings.secret === "hide") return;
           var blur = secret && settings.secret === "blur";
           var rarity = a.length > 5 && a[5] != null ? a[5] : null;
-          var taQ = encodeURIComponent(a[0] + " " + (enTitle[t[0]] || t[1]));
+          var addedDate = addedInfo && addedInfo.names[a[0]];
+          if (addedInfo && !(sel && sel.value === "rare")) {
+            var grp = addedDate ? "追加実績" : "本体・既存実績";
+            if (grp !== lastGroup) { out += '<div class="ach-group">' + grp + '</div>'; lastGroup = grp; }
+          }
+          var taQ = encodeURIComponent((enName || a[0]) + " " + (enTitle[t[0]] || t[1]));
           out += '<div class="ach-item' + (i === view.hl ? " hl" : "") + '" id="achItem' + i + '">' +
-            (a[3] ? '<img class="ic" loading="lazy" data-art="' + esc(iconUrl(a[3], 0)) + '" data-cap="' + esc(a[0]) + '" data-idx="' + i + '" src="' + esc(iconUrl(a[3], 128)) + '" alt="">' : "") +
-            '<div class="' + (blur ? "ach-blur" : "") + '" data-unblur="1"><div class="nm" data-copy="' + esc(a[0]) + '">' + esc(a[0]) + (secret ? ' <span class="ach-badge">シークレット</span>' : "") + '</div>' +
-            (a[2] ? '<div class="ds">' + esc(a[2]) + '</div>' : "") +
+            (a[3] ? '<img class="ic" loading="lazy" data-art="' + esc(iconUrl(a[3], 0)) + '" data-cap="' + esc(nameOf(i)) + '" data-idx="' + i + '" src="' + esc(iconUrl(a[3], 128)) + '" alt="">' : "") +
+            '<div class="' + (blur ? "ach-blur" : "") + '" data-unblur="1"><div class="nm" data-copy="' + esc(nameOf(i)) + '">' + esc(nameOf(i)) +
+            (settings.lang !== "en" && enName && enName !== a[0] ? '<span class="ach-enname">' + esc(enName) + '</span>' : "") +
+            (secret ? ' <span class="ach-badge">シークレット</span>' : "") +
+            (addedDate ? ' <span class="ach-badge">追加 ' + esc(addedDate) + '</span>' : "") + '</div>' +
+            (descOf(i) ? '<div class="ds">' + esc(descOf(i)) + '</div>' : "") +
             '<div class="meta"><span class="ach-g">' + a[1] + 'G</span>' +
             (rarity != null ? '<span class="' + (rarity <= 10 ? "ach-rare" : "") + '">' + (rarity <= 10 ? "◆ " : "") + '解除率 ' + rarity + '%</span>' : "") +
             '<a target="_blank" rel="noopener" href="https://www.trueachievements.com/searchresults.aspx?search=' + taQ + '">TAで検索</a></div></div></div>';
@@ -444,7 +518,7 @@
     if (!panel.querySelector("#achBody")) { panel.innerHTML = headerHtml(); bindHeader(); }
     var body = document.getElementById("achBody");
     body.innerHTML = '<div class="ach-empty">読み込み中…</div>';
-    loadIndex().then(function () {
+    Promise.all([loadIndex(), loadChanges()]).then(function () {
       if (view.kind === "title") renderTitle(body);
       else if (view.kind === "new" || view.kind === "added") renderChanges(body, view.kind);
       else if (view.kind === "pins" || view.kind === "recent") renderPinsRecent(body, view.kind);
@@ -453,6 +527,8 @@
     }).catch(function () { body.innerHTML = retryHtml(); bindRetry(body); });
   }
   function activate() {
+    var mb = document.getElementById("mback");
+    if (mb && !mb.hidden) { mb.hidden = true; document.body.style.overflow = ""; }
     document.body.classList.add("mode-ach");
     document.body.classList.remove("mode-news", "mode-gp");
     ["modeSale", "modeGp", "modeNews"].forEach(function (id) {
@@ -486,6 +562,24 @@
     panel.innerHTML = ""; // ヘッダ再生成（検索欄へ反映）
     activate();
   }
+  // セール/GP側モーダルから実績チェックへの相互リンクを注入
+  var mbodyEl = document.getElementById("mbody");
+  if (mbodyEl && window.MutationObserver) {
+    new MutationObserver(function () {
+      var btn = mbodyEl.querySelector("[data-achlist]:not([data-achlink])");
+      if (!btn) return;
+      btn.setAttribute("data-achlink", "1");
+      var a = document.createElement("a");
+      a.className = "linkbtn";
+      a.style.marginLeft = "8px";
+      a.textContent = "XBOX実績チェックで開く";
+      a.href = "#ach/t/" + encodeURIComponent(btn.getAttribute("data-achlist"));
+      btn.parentNode.insertBefore(a, btn.nextSibling);
+    }).observe(mbodyEl, { childList: true });
+  }
+  window.addEventListener("hashchange", function () {
+    if ((location.hash || "").indexOf("#ach") === 0 && !document.body.classList.contains("mode-ach")) fromHash();
+  });
   window.addEventListener("popstate", fromHash);
   if ((location.hash || "").indexOf("#ach") === 0) fromHash();
 })();
