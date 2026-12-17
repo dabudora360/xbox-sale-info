@@ -18,6 +18,11 @@
                    （優先分が batch を超える場合は古い順に batch 件まで）
   --only-pids      指定 pid の titleId だけ確認（検証用、カンマ区切り）
   --dry-run        マスター/state を書き換えず、変化の有無だけ表示
+  --prerelease-max 発売前先行検知で1回に試行する候補上限（既定10。
+                   0で無制限＝保留キュー全件＋新規候補全件を試行し、
+                   当日試行済み分も再試行する）
+  --prerelease-interval
+                   先行検知の候補試行間隔（秒、既定2.0。外部検索への負荷抑制）
 
 出力:
   - マスター ach-lists.json を直接更新（変化があった titleId の全SKU）
@@ -135,7 +140,8 @@ def addon_update(old_list, new_list):
 # 既存ニュース収集と同じ Google News RSS（XboxAchievements/TrueAchievements）の
 # 「○○ Achievements」記事を候補とし、titleId は XCT ゲームページ
 # （xct.live/game/<titleId>/<slug>）を検索エンジン経由で特定する。
-# 特定できない候補は保留キューに残し翌日再試行する（1日最大10件）。
+# 特定できない候補は保留キューに残し翌日再試行する（既定1日最大10件、
+# --prerelease-max 0 で無制限に全件試行できる）。
 
 def norm_title(t):
     t = unicodedata.normalize("NFKC", t or "").lower()
@@ -182,16 +188,22 @@ def prerelease_candidates():
     return out
 
 
+_SITEMAP_CACHE = None  # 全件試行時に候補ごとの再取得を避ける
+
+
 def resolve_title_id(game):
     """検索エンジン経由で XCT ゲームページから titleId を特定。取れなければ None。"""
+    global _SITEMAP_CACHE
     slug = re.sub(r"[^a-z0-9]+", "-", norm_title(game)).strip("-")
     try:  # XCT サイトマップ（463件のみだが一致すれば確実）
-        sm = http_get("https://xct.live/sitemap-games-1.xml")
-        m = re.search(r"xct\.live/game/(\d+)/" + re.escape(slug) + r"(?:<|/)", sm)
+        if _SITEMAP_CACHE is None:
+            _SITEMAP_CACHE = http_get("https://xct.live/sitemap-games-1.xml")
+        m = re.search(r"xct\.live/game/(\d+)/" + re.escape(slug) + r"(?:<|/)",
+                      _SITEMAP_CACHE)
         if m:
             return m.group(1)
     except Exception:  # noqa: BLE001
-        pass
+        _SITEMAP_CACHE = ""  # 失敗時はこの実行中は再取得しない
     q = urllib.parse.quote(f'site:xct.live/game "{game}"')
     for url in (f"https://www.bing.com/search?q={q}",
                 f"https://html.duckduckgo.com/html/?q={q}"):
@@ -218,8 +230,10 @@ def merge_synthetic(master):
     return merged
 
 
-async def prerelease_scan(client, url, sem, master, today, dry_run, seed=None):
+async def prerelease_scan(client, url, sem, master, today, dry_run, seed=None,
+                          max_candidates=10, interval=2.0):
     """候補抽出→既収録除外→titleId特定→公式API取得→公表値照合→合成pid追加。
+    max_candidates=0 は無制限（保留キュー全件＋新規候補全件、当日試行済みも再試行）。
     戻り値: (追加pid一覧, newRecords, キュー状態dict)"""
     queue = {}
     if os.path.exists(QUEUE):
@@ -240,12 +254,15 @@ async def prerelease_scan(client, url, sem, master, today, dry_run, seed=None):
         entry.update({k: v for k, v in cand.items() if v is not None})
     added_pids, new_records = [], []
     tried = 0
+    unlimited = max_candidates == 0
     for game in sorted(queue, key=lambda g: queue[g].get("firstSeen", "")):
-        if tried >= 10:
+        if not unlimited and tried >= max_candidates:
             break
         entry = queue[game]
-        if entry.get("lastTry") == today and not seed:
+        if entry.get("lastTry") == today and not seed and not unlimited:
             continue
+        if tried and interval > 0:
+            time.sleep(interval)  # 外部検索への負荷抑制
         tried += 1
         entry["lastTry"] = today
         entry["tries"] = entry.get("tries", 0) + 1
@@ -304,7 +321,15 @@ async def main():
                     help="先行検知だけ実行（検証用）")
     ap.add_argument("--prerelease-seed",
                     help="候補を手動投入 'タイトル|実績数|合計G'（検証用）")
+    ap.add_argument("--prerelease-max", type=int, default=10,
+                    help="先行検知で1回に試行する候補上限（既定10、0で無制限に全件試行）")
+    ap.add_argument("--prerelease-interval", type=float, default=2.0,
+                    help="先行検知の候補試行間隔（秒、既定2.0）")
     args = ap.parse_args()
+    if args.prerelease_max < 0:
+        ap.error("--prerelease-max は0以上（0=無制限）")
+    if args.prerelease_interval < 0:
+        ap.error("--prerelease-interval は0以上")
     today = datetime.date.today().isoformat()
 
     master = json.load(open(MASTER))
@@ -366,11 +391,13 @@ async def main():
         if merged_pids:
             print("prerelease merged into store pids:", merged_pids, flush=True)
             changed_pids.extend(merged_pids)
-        # 発売前タイトルの実績リスト先行公開検知（1日最大10候補）
+        # 発売前タイトルの実績リスト先行公開検知（既定1日最大10候補、0で無制限）
         if not args.no_prerelease:
             prerelease_added, pre_new, queue = await prerelease_scan(
                 client, url, sem, master, today, args.dry_run,
-                seed=args.prerelease_seed)
+                seed=args.prerelease_seed,
+                max_candidates=args.prerelease_max,
+                interval=args.prerelease_interval)
             changed_pids.extend(prerelease_added)
             new_records.extend(pre_new)
         if args.prerelease_only:
