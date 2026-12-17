@@ -599,7 +599,7 @@
           var taQ = encodeURIComponent((settings.lang === "en" ? (enName || nameOf(i)) : (enName || a[0])) + " " + (settings.lang === "en" ? (t[8] || enTitle[t[0]] || t[1]) : (enTitle[t[0]] || t[1])));
           out += '<div class="ach-item' + (i === view.hl ? " hl" : "") + '" id="achItem' + i + '">' +
             (a[3] ? '<img class="ic" loading="lazy" data-art="' + esc(iconUrl(a[3], 0)) + '" data-cap="' + esc(nameOf(i)) + '" data-idx="' + i + '" src="' + esc(iconUrl(a[3], 128)) + '" alt="">' : "") +
-            '<div class="' + (blur ? "ach-blur" : "") + '" data-unblur="1"><div class="nm" data-copy="' + esc(nameOf(i)) + '">' + esc(nameOf(i)) +
+            '<div class="' + (blur ? "ach-blur" : "") + '" data-unblur="1"><div class="nm">' + esc(nameOf(i)) +
             (settings.lang !== "en" && enName && enName !== a[0] ? '<span class="ach-enname">' + esc(enName) + '</span>' : "") +
             (secret ? ' <span class="ach-badge">シークレット</span>' : "") +
             (addedDate ? ' <span class="ach-badge">追加実績 ' + esc(addedDate) + ((addedInfo.dlc && addedInfo.dlc[a[0]]) ? '／' + esc(addedInfo.dlc[a[0]]) : '') + '</span>' : "") + '</div>' +
@@ -614,9 +614,6 @@
         bindArt(scope, list, titleOf(t));
         scope.querySelectorAll("[data-unblur]").forEach(function (el) {
           el.addEventListener("click", function () { el.classList.remove("ach-blur"); });
-        });
-        scope.querySelectorAll("[data-copy]").forEach(function (el) {
-          el.addEventListener("click", function () { if (navigator.clipboard) navigator.clipboard.writeText(el.getAttribute("data-copy")); });
         });
         if (view.hl >= 0) {
           var target = document.getElementById("achItem" + view.hl);
