@@ -4,7 +4,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261217e";
+  var VER = "20261217f";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -90,7 +90,7 @@
   var grid = document.getElementById("grid");
   grid.parentNode.insertBefore(panel, grid);
 
-  var titles = null;      // [pid,title,img,n,g,secret,platform,titleId,enTitle]
+  var titles = null;      // [pid,title,img,n,g,secret,platform,titleId,enTitle,achKey]
   var byPid = {};
   var saleSet = {}, gpSet = {}, enTitle = {}, liveImg = {};
   function collectLive() {
@@ -130,17 +130,60 @@
         if (!t[2] && liveImg[t[0]]) t[2] = liveImg[t[0]];
         byPid[t[0]] = t;
       });
-      // 同一titleIdは1つだけ表示（2026-12-17孝太指示）。IDが違う行は同名でも全部表示。
-      // 残す行の優先: 実績あり > セール中/GP入り > 画像あり > 日本語タイトル > タイトルが短い > 先行行
+      // 実績が同じゲームは1つだけ表示（2026-12-17孝太指示「区別するのはストアのidじゃなくて実績のid」）。
+      // 同一判定は「同一titleId」または「同一achKey（実績リスト内容ハッシュ）＋タイトル一致」。
+      // achKeyだけだと年次スポーツやテンプレ実績の別ゲームまで統合してしまうため、
+      // タイトル（英語タイトル含む、正規化後）が一致する場合に限る。
+      // 実績が違う行は同名でも全部表示。実績数0の行はachKey無しで従来ルール通り。
+      // 残す行の優先: 実績あり > セール中/GP入り > 画像あり > 日本語タイトル > 通常版 > タイトルが短い > 先行行
+      var parent = titles.map(function (_, i) { return i; });
+      function findRoot(x) {
+        while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+        return x;
+      }
+      function unionRows(a, b) {
+        var ra = findRoot(a), rb = findRoot(b);
+        if (ra !== rb) parent[rb] = ra;
+      }
+      function canonTitle(s) {
+        return String(s || "").normalize("NFKC").toLowerCase()
+          .replace(/[™®©]/g, "")
+          .replace(/\([^)]*\)/g, " ")
+          .replace(/\b(game of the year|goty|complete|definitive|deluxe|ultimate|premium|standard|edition|bundle|collection|remastered|hd|for windows|windows|xbox one|xbox series|pc)\b/g, " ")
+          .replace(/(エディション|デラックス|バンドル|完全版|コレクション|リマスター|日本版)/g, " ")
+          .replace(/[^0-9a-z\u3040-\u30ff\u4e00-\u9fff]/g, "");
+      }
       var byTid = {};
       titles.forEach(function (t) { if (t[7]) (byTid[t[7]] = byTid[t[7]] || []).push(t); });
+      Object.keys(byTid).forEach(function (tid) {
+        var rows = byTid[tid];
+        for (var i = 1; i < rows.length; i++) unionRows(rows[0]._i, rows[i]._i);
+      });
+      var byKey = {};
+      titles.forEach(function (t) { if (t[9]) (byKey[t[9]] = byKey[t[9]] || []).push(t); });
+      Object.keys(byKey).forEach(function (key) {
+        var rows = byKey[key];
+        if (rows.length < 2) return;
+        var byCanon = {};
+        rows.forEach(function (t) {
+          [canonTitle(t[1]), canonTitle(t[8])].forEach(function (c) {
+            if (c) (byCanon[c] = byCanon[c] || []).push(t);
+          });
+        });
+        Object.keys(byCanon).forEach(function (c) {
+          var same = byCanon[c];
+          for (var i = 1; i < same.length; i++) unionRows(same[0]._i, same[i]._i);
+        });
+      });
       function repScore(t) {
         return (t[3] > 0 ? 16 : 0) + ((saleSet[t[0]] || gpSet[t[0]]) ? 8 : 0) +
           (t[2] ? 4 : 0) + (/[\u3040-\u30ff\u4e00-\u9fff]/.test(t[1]) ? 2 : 0) -
           (/edition|エディション|deluxe|デラックス|bundle|バンドル/i.test(t[1]) ? 3 : 0);
       }
-      Object.keys(byTid).forEach(function (tid) {
-        var rows = byTid[tid];
+      var byGroup = {};
+      titles.forEach(function (t) { (byGroup[findRoot(t._i)] = byGroup[findRoot(t._i)] || []).push(t); });
+      Object.keys(byGroup).forEach(function (g) {
+        var rows = byGroup[g];
         if (rows.length < 2) return;
         var rep = rows.slice().sort(function (a, b) {
           return repScore(b) - repScore(a) || a[1].length - b[1].length || a._i - b._i;
@@ -318,7 +361,7 @@
     return t[6] + "|" + norm(String(t[1]).replace(/\(\s*(JP|Japan)\s*\)/gi, "").replace(/日本版/g, ""));
   }
   function visibleTitle(t) {
-    if (t._dup) return false; // 同一titleIdの重複行は代表行だけ表示
+    if (t._dup) return false; // 実績が同じ重複行は代表行だけ表示
     if (t[3] > 0) return true;
     if (/\(\s*(JP|Japan)\s*\)|日本版/i.test(t[1])) return true;
     if (!stackKeys) {
