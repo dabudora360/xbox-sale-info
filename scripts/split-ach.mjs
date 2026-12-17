@@ -16,6 +16,7 @@
 //     マスターに無い key を指定すると、その ach ファイルを削除する（トップアップの差分公開用）
 //   - --migrate: 生成後にリポジトリルートの ach-lists.json / ach-lists.json.gz /
 //     ach-lists.json.gz.part* を削除する（分割生成ワークフロー専用）
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -140,8 +141,28 @@ if (!only) {
 const indexJson = JSON.stringify(index);
 writeFileSync(join(outRoot, 'ach-index.json'), indexJson);
 
+// 実績リスト同一性キー（2026-12-17孝太指示「区別するのはストアのidじゃなくて実績のid」）。
+// 実績IDフィールドがデータに無いため、実績リスト内容のハッシュをキーにする。
+// 要素は英語名優先（ENデータがあり件数が一致する場合）＋G＋シークレット。説明文は言語差・
+// 文言差で割れるため含めない。アイコントークンは同一実績でも違う場合があるため含めない
+// （Dead Cellsの別titleIdスタックで確認）。解除率も含めない。順序はソートして吸収する。
+// 実績数0は空文字（キー無し）。
+const achKeyOf = (entry) => {
+  const list = resolveAchList(entry);
+  if (!list.length) return '';
+  const en = resolveEn(entry);
+  const useEn = en && en.length === list.length;
+  const items = list.map((a, i) => {
+    const name = useEn && en[i] && en[i][0] ? en[i][0] : a[0];
+    return [String(name).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(), a[1] || 0, a[4] ? 1 : 0];
+  });
+  items.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1] || x[2] - y[2]));
+  const h = createHash('sha256').update(JSON.stringify(items)).digest('hex').slice(0, 16);
+  return `${list.length}-${h}`;
+};
+
 // --- XBOX実績チェック用インデックス ---
-// titles: [key, タイトル, 画像, 実績数, 合計G, シークレット数, platform, titleId, 英語タイトル(異なる場合のみ)]
+// titles: [key, タイトル, 画像, 実績数, 合計G, シークレット数, platform, titleId, 英語タイトル(異なる場合のみ), achKey]
 // 並びはレガシー→現行（タブの新着順 = 逆順表示で現行の新しい分が先に来る）
 const entries = Object.entries(achLists);
 const ordered = [
@@ -169,6 +190,7 @@ for (const [pid, entry] of ordered) {
     entry.platform || 'current',
     entry.tid ? String(entry.tid) : '',
     entry.enTitle && entry.enTitle !== (entry.title || pid) ? entry.enTitle : '',
+    achKeyOf(entry),
   ]);
   if (list.length) {
     const en = resolveEn(entry);
