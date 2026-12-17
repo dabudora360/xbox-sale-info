@@ -1125,7 +1125,9 @@
             flagBadges(it) +
             '<div class="btnstack">' +
             (state.mode === "gpcat" ? "" : '<button type="button" class="pinbtn' + (isPinned(it.id) ? ' on' : '') + '" data-pin="' + it.id + '">' + (isPinned(it.id) ? 'ピン留め中（外す）' : 'ピン留めする') + '</button>') +
-            '<a class="pinbtn" href="' + store + '" target="_blank" rel="noopener">ストアで見る</a>' +
+            (it.dlc
+              ? '<a class="pinbtn" href="' + store + '" target="_blank" rel="noopener">ストアで見る</a>'
+              : '<a class="pinbtn" href="#ach/t/' + encodeURIComponent(it.id) + '">実績を表示</a>') +
             '<button type="button" class="pinbtn" data-links="' + it.id + '">その他</button>' +
             '</div>') +
           '</div></article>';
@@ -1602,7 +1604,9 @@
                 '<div class="taline"><span>' + newsFmtMD(it.dt) + '発売</span>' +
                 (it.n ? '<span>' + it.n + '実績 ' + Number(it.g).toLocaleString("ja-JP") + 'G</span>' : '') + '</div>' +
                 price +
-                '<div class="btnstack"><a class="pinbtn" href="' + store + '" target="_blank" rel="noopener">ストアで見る</a></div>' +
+                '<div class="btnstack">' + (it.n
+                  ? '<a class="pinbtn" href="#ach/t/' + encodeURIComponent(it.id) + '">実績を表示</a>'
+                  : '<a class="pinbtn" href="' + store + '" target="_blank" rel="noopener">ストアで見る</a>') + '</div>' +
                 '</div></article>';
             }).join("") + '</div>';
             ne.hidden = true;
