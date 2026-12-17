@@ -4,7 +4,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261217k";
+  var VER = "20261217l";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -80,8 +80,8 @@
     ".ach-card .ttl{font-weight:700;font-size:14px;line-height:1.35;margin-top:7px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer;min-height:3.9em}",
     ".ach-card .ach-counts{font-size:12px;margin:4px 0}",
     ".ach-card .ach-maker{font-size:11.5px}",
-    ".ach-card .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:6px}",
-    ".ach-card .acts .ach-btn{padding:6px 10px;font-size:12px}",
+    ".ach-card .acts{display:flex;flex-direction:column;gap:6px;margin-top:auto;padding-top:6px}",
+    ".ach-card .acts .ach-btn{padding:6px 10px;font-size:12px;width:100%}",
     "@media(max-width:560px){.ach-row img.pkg,.ach-row .noimg{width:72px;height:72px}.ach-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}"
   ].join("\n");
   document.head.appendChild(css);
@@ -330,14 +330,17 @@
     return '<div class="ach-counts"><span>実績数 ' + t[3] + (t[5] ? '（シークレット実績 ' + t[5] + '）' : '') + '</span><span>合計 ' + t[4].toLocaleString() + 'G</span>' +
       '<span>' + addedCountText(t) + (t[3] === 0 ? "実績なし／未収集" : "") + '</span></div>';
   }
-  function actsHtml(t) {
+  function actsHtml(t, isCard) {
     var pins = lsGet(LS.pin, []);
     var pinned = pins.indexOf(t[0]) >= 0;
     var mp = t._modalPid || (modalSet[t[0]] ? t[0] : "");
     // その他: モーダルデータがあれば index.html 側の全体ハンドラ [data-open] でその他ウィンドウを開く。
     // 無いタイトル（360/WP/GFWL・非掲載）は従来のリンク集（TAで検索）を開閉するフォールバック。
+    // カードのみ中段に「実績を表示」（2026-12-17孝太指示。セールチェック側は「ストアで見る」のまま）。
+    // 行形式（ピン・最近見た・実績一覧ヘッダ）は従来通りピン留め／その他のみ。
     return '<div class="acts">' +
       '<button type="button" class="ach-btn" data-ach-pin="' + esc(t[0]) + '">' + (pinned ? "ピン留め解除" : "ピン留め") + '</button>' +
+      (isCard ? '<button type="button" class="ach-btn" data-ach-open="' + esc(t[0]) + '">実績を表示</button>' : '') +
       '<button type="button" class="ach-btn" data-other="' + esc(t[0]) + '"' + (mp ? ' data-open="' + esc(mp) + '"' : '') + '>その他</button>' +
       '</div><div class="ach-other" data-otherbox="' + esc(t[0]) + '" hidden>' + otherLinks(t) + '</div>';
   }
@@ -352,7 +355,7 @@
     return '<div class="ach-card">' +
       (t[2] ? '<img class="pkg" loading="lazy" data-ach-open="' + esc(t[0]) + '" src="' + esc(t[2]) + '" alt="">' : '<div class="noimg" data-ach-open="' + esc(t[0]) + '">画像なし</div>') +
       '<div class="ttl" data-ach-open="' + esc(t[0]) + '">' + esc(titleOf(t)) + '</div>' + badges(t) + makerHtml(t) +
-      (extra || "") + countsHtml(t) + actsHtml(t) + '</div>';
+      (extra || "") + countsHtml(t) + actsHtml(t, true) + '</div>';
   }
   function bindRows(body) {
     body.querySelectorAll("[data-ach-open]").forEach(function (b) {
