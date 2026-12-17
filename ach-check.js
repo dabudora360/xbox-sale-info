@@ -5,7 +5,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261217p";
+  var VER = "20261218a";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -68,6 +68,10 @@
     ".ach-group{font-weight:700;margin:14px 0 4px;color:var(--ink-2)}",
     ".ach-other{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}",
     ".ach-other[hidden]{display:none}",
+    "#achOtherModal{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:9998;display:flex;align-items:center;justify-content:center;padding:16px}",
+    "#achOtherModal .box{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:18px;max-width:420px;width:100%}",
+    "#achOtherModal .ttl{font-weight:700;font-size:16px;margin-bottom:12px}",
+    "#achOtherModal .links{display:flex;gap:8px;flex-wrap:wrap}",
     ".ach-maker{font-size:12.5px;color:var(--ink-2);margin:2px 0}",
     "#achItems.ach-poster{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}",
     "#achItems.ach-poster .ach-item{flex-direction:column;margin:0}",
@@ -205,6 +209,29 @@
         var mp = modalSet[rep[0]] ? rep[0] : (rows.filter(function (t) { return modalSet[t[0]]; }).sort(function (a, b) { return repScore(b) - repScore(a); })[0] || [])[0];
         if (mp) rep._modalPid = mp;
       });
+      // 同名・同実績数・同Gの別pid行（地域/エディション違いでachKeyが異なる等）へ、
+      // 確定済み追加区分とモーダルpidを引き継ぐための別名グループ。
+      // 表示の統合はしない（実績idが違う行は従来通り全部表示）。
+      var aliasGroups = {};
+      titles.forEach(function (t) {
+        if (!(t[3] > 0)) return;
+        var keys = {};
+        [canonTitle(t[1]), canonTitle(t[8])].forEach(function (c) { if (c) keys[c] = 1; });
+        Object.keys(keys).forEach(function (c) {
+          var k = c + "|" + t[3] + "|" + t[4] + "|" + t[6];
+          (aliasGroups[k] = aliasGroups[k] || []).push(t);
+        });
+      });
+      Object.keys(aliasGroups).forEach(function (k) {
+        var rows = aliasGroups[k];
+        if (rows.length < 2) return;
+        var pids = rows.map(function (t) { return t[0]; });
+        var mp = (rows.filter(function (t) { return modalSet[t[0]]; })[0] || [])[0];
+        rows.forEach(function (t) {
+          t._aliasPids = pids;
+          if (mp && !t._modalPid) t._modalPid = mp;
+        });
+      });
       view.total = titles.filter(function (t) { return !t._dup && t[3] > 0; }).length;
       view.updated = d.generated || "";
     });
@@ -212,15 +239,27 @@
   var addon = null;       // pid -> {b:本体件数, bg:本体G, kind:"est"|"confirmed"|"none", tier}
   function loadAddon() {
     if (addon) return Promise.resolve();
-    return fetchJson("ach-addon.json?v=" + VER).then(function (d) { addon = d.titles || {}; })
+    // 確定ジョブが毎日更新するため、URLに日付を入れて当日分を確実に読む
+    return fetchJson("ach-addon.json?v=" + VER + "-" + todayJst().replace(/-/g, "")).then(function (d) { addon = d.titles || {}; })
       .catch(function () { addon = {}; });
+  }
+  function addonEntry(t) {
+    if (!addon || !t) return null;
+    var e = addon[t[0]];
+    if (e && e.kind === "confirmed") return e;
+    var pids = t._aliasPids || [];
+    for (var i = 0; i < pids.length; i++) {
+      var a = addon[pids[i]];
+      if (a && a.kind === "confirmed") return a;
+    }
+    return e || null;
   }
   // 過去分の追加実績区分（2026-12-17指示: 推定は表示せず、確定したものだけ「追加実績」と付ける）。
   // ach-addon.json の kind="confirmed"（TA確定・検知確定）のみ表示対象。
   // kind="est"（累計1000G推定）とクライアント側推定は表示しない。
   function addonInfo(t, list) {
     if (!t || t[6] !== "current") return null;
-    var e = addon && addon[t[0]];
+    var e = addonEntry(t);
     return e && e.kind === "confirmed" ? e : null;
   }
   function loadChanges() {
@@ -342,7 +381,7 @@
     return parts.length ? '<div class="ach-maker">' + parts.join(' ／ ') + '</div>' : "";
   }
   function countsHtml(t) {
-    var e = addon && addon[t[0]];
+    var e = addonEntry(t);
     var brk = (e && e.kind === "confirmed" && e.b < t[3])
       ? '<span>本体' + e.b + '件/' + e.bg.toLocaleString() + 'G＋追加' + (t[3] - e.b) + '件/' + (t[4] - e.bg).toLocaleString() + 'G' + '</span>' : "";
     return '<div class="ach-counts"><span>実績数 ' + t[3] + (t[5] ? '（シークレット実績 ' + t[5] + '）' : '') + '</span><span>合計 ' + t[4].toLocaleString() + 'G</span>' + brk +
@@ -360,7 +399,7 @@
       '<button type="button" class="ach-btn" data-ach-pin="' + esc(t[0]) + '">' + (pinned ? "ピン留め解除" : "ピン留め") + '</button>' +
       (isCard ? '<button type="button" class="ach-btn" data-ach-open="' + esc(t[0]) + '">実績を表示</button>' : '') +
       '<button type="button" class="ach-btn" data-other="' + esc(t[0]) + '"' + (mp ? ' data-open="' + esc(mp) + '"' : '') + '>その他</button>' +
-      '</div><div class="ach-other" data-otherbox="' + esc(t[0]) + '" hidden>' + otherLinks(t) + '</div>';
+      '</div>';
   }
   function rowHtml(t, extra) {
     return '<div class="ach-row">' +
@@ -375,6 +414,22 @@
       '<div class="ttl" data-ach-open="' + esc(t[0]) + '">' + esc(titleOf(t)) + '</div>' + badges(t) + makerHtml(t) +
       (extra || "") + countsHtml(t) + actsHtml(t, true) + '</div>';
   }
+  function openOtherFallback(t) {
+    var old = document.getElementById("achOtherModal");
+    if (old) old.remove();
+    var m = document.createElement("div");
+    m.id = "achOtherModal";
+    m.innerHTML = '<div class="box" role="dialog" aria-modal="true"><div class="ttl">' + esc(titleOf(t)) + '</div>' +
+      makerHtml(t) + countsHtml(t) +
+      '<div class="links">' + otherLinks(t) +
+      '<button type="button" class="ach-btn" data-ach-other-close>閉じる</button></div></div>';
+    function close() { m.remove(); document.body.style.overflow = ""; }
+    m.addEventListener("click", function (e) {
+      if (e.target === m || e.target.closest("[data-ach-other-close]")) close();
+    });
+    document.body.appendChild(m);
+    document.body.style.overflow = "hidden";
+  }
   function bindRows(body) {
     body.querySelectorAll("[data-ach-open]").forEach(function (b) {
       b.addEventListener("click", function () { openTitle(b.getAttribute("data-ach-open"), -1); });
@@ -382,8 +437,8 @@
     body.querySelectorAll("[data-other]").forEach(function (b) {
       b.addEventListener("click", function () {
         if (b.hasAttribute("data-open")) return; // その他ウィンドウはindex.html側ハンドラが開く
-        var box = body.querySelector('[data-otherbox="' + b.getAttribute("data-other") + '"]');
-        if (box) box.hidden = !box.hidden;
+        var t = byPid[b.getAttribute("data-other")];
+        if (t) openOtherFallback(t);
       });
     });
     body.querySelectorAll("[data-goto]").forEach(function (b) {
