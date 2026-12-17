@@ -66,6 +66,7 @@
     ".ach-enname{color:var(--ink-3);font-size:12px;font-weight:400;margin-left:6px}",
     ".ach-group{font-weight:700;margin:14px 0 4px;color:var(--ink-2)}",
     ".ach-other{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}",
+    ".ach-other[hidden]{display:none}",
     ".ach-maker{font-size:12.5px;color:var(--ink-2);margin:2px 0}",
     ".ach-maker button{background:none;border:none;padding:0;color:var(--accent-strong);font:inherit;cursor:pointer;text-decoration:underline}",
     "#achItems.ach-poster{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}",
@@ -247,8 +248,6 @@
       h += '<a class="ach-btn" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.xbox.com/ja-JP/games/store/_/' + esc(t[0]) + '">ストアで見る</a>';
     }
     h += '<a class="ach-btn" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.trueachievements.com/searchresults.aspx?search=' + encodeURIComponent(enTitle[t[0]] || t[1]) + '">TAで検索</a>';
-    if (saleSet[t[0]]) h += '<button type="button" class="ach-btn" data-goto="modeSale">セールチェックへ</button>';
-    if (gpSet[t[0]]) h += '<button type="button" class="ach-btn" data-goto="modeGp">Game Pass チェックへ</button>';
     return h;
   }
   function makerHtml(t) {
@@ -306,11 +305,27 @@
       });
     });
   }
+
+  // 日本版/海外版で別扱いのスタックは実績数0でも表示する（2026-12-17孝太指示）。
+  // 判定: (JP)/(Japan)/日本版表記、または同プラットフォーム・同名で実績ありの別行が存在する0件行。
+  var stackKeys = null;
+  function stackKey(t) {
+    return t[6] + "|" + norm(String(t[1]).replace(/\(\s*(JP|Japan)\s*\)/gi, "").replace(/日本版/g, ""));
+  }
+  function visibleTitle(t) {
+    if (t[3] > 0) return true;
+    if (/\(\s*(JP|Japan)\s*\)|日本版/i.test(t[1])) return true;
+    if (!stackKeys) {
+      stackKeys = {};
+      (titles || []).forEach(function (x) { if (x[3] > 0) stackKeys[stackKey(x)] = 1; });
+    }
+    return !!stackKeys[stackKey(t)];
+  }
   function filtered() {
     var minN = parseInt((document.getElementById("achMinN") || {}).value, 10) || 0;
     var minG = parseInt((document.getElementById("achMinG") || {}).value, 10) || 0;
     var rows = titles.filter(function (t) {
-      if (!t[3]) return false; // 実績数0は非表示（新着ゲームのみ例外）
+      if (!visibleTitle(t)) return false; // 実績数0は非表示（新着ゲームと日本版/海外版別扱いスタックは例外）
       if (settings.platform !== "all" && t[6] !== settings.platform) return false;
       if (settings.badge === "sale" && !saleSet[t[0]]) return false;
       if (settings.badge === "gp" && !gpSet[t[0]]) return false;
@@ -373,7 +388,7 @@
   function renderChanges(body, kind) {
     loadChanges().then(function () {
       var items = (kind === "new" ? changes.newTitles : changes.added) || [];
-      items = items.filter(function (x) { return within100(x.date) && byPid[x.pid] && byPid[x.pid][3] > 0; });
+      items = items.filter(function (x) { return within100(x.date) && byPid[x.pid] && visibleTitle(byPid[x.pid]); });
       if (!items.length) {
         body.innerHTML = '<div class="ach-empty">' + (kind === "new" ? "新着実績はまだありません。" : "追加実績はまだありません。") + '</div>';
         return;
@@ -396,14 +411,14 @@
       head = "新着ゲーム（発売予定・予約/ウィッシュリスト状態）";
     } else if (kind === "released") {
       var from = new Date(Date.now() + 9 * 3600 * 1000 - 29 * 24 * 3600 * 1000).toISOString().slice(0, 10);
-      rows = titles.filter(function (t) { var d = metaOf(t)[2]; return t[3] > 0 && d && d >= from && d <= today; });
+      rows = titles.filter(function (t) { var d = metaOf(t)[2]; return visibleTitle(t) && d && d >= from && d <= today; });
       rows.sort(function (a, b) { return metaOf(b)[2].localeCompare(metaOf(a)[2]); });
       head = "新発売ゲーム（直近30日に発売開始）";
     } else if (kind === "maker") {
-      rows = titles.filter(function (t) { return t[3] > 0 && metaOf(t)[0] === view.maker; });
+      rows = titles.filter(function (t) { return visibleTitle(t) && metaOf(t)[0] === view.maker; });
       head = "メーカー: " + view.maker;
     } else {
-      rows = titles.filter(function (t) { return t[3] > 0 && metaOf(t)[1] === view.dev; });
+      rows = titles.filter(function (t) { return visibleTitle(t) && metaOf(t)[1] === view.dev; });
       head = "開発元: " + view.dev;
     }
     var html = '<p style="color:var(--ink-2);font-size:13px">' + esc(head) + '：' + rows.length.toLocaleString() + '件</p>';
@@ -421,7 +436,7 @@
     if (more) more.addEventListener("click", function () { view.shown += 100; renderMetaList(body, kind); });
   }
   function renderPinsRecent(body, kind) {
-    var ids = lsGet(kind === "pins" ? LS.pin : LS.recent, []).filter(function (pid) { return byPid[pid] && byPid[pid][3] > 0; });
+    var ids = lsGet(kind === "pins" ? LS.pin : LS.recent, []).filter(function (pid) { return byPid[pid] && visibleTitle(byPid[pid]); });
     var html = "";
     if (kind === "pins" && ids.length) html += '<div class="ach-bar"><button type="button" class="ach-btn" id="achPinClear">ピン留めクリア</button></div>';
     if (!ids.length) html += '<div class="ach-empty">' + (kind === "pins" ? "ピン留めしたタイトルはまだありません。" : "最近見たタイトルはまだありません。") + '</div>';
@@ -628,6 +643,9 @@
       if (b) { b.classList.remove("on"); b.setAttribute("aria-selected", "false"); }
     });
     tabBtn.classList.add("on"); tabBtn.setAttribute("aria-selected", "true");
+    var h1 = document.querySelector("header.hero h1");
+    if (h1) h1.innerHTML = '<span class="xbox">XBOX</span>実績チェック';
+    document.title = "XBOX実績チェック";
     var np = document.getElementById("newsPanel"); if (np) np.hidden = true;
     panel.hidden = false;
     render();
@@ -637,6 +655,12 @@
     document.body.classList.remove("mode-ach");
     tabBtn.classList.remove("on"); tabBtn.setAttribute("aria-selected", "false");
     panel.hidden = true;
+    // 他タブのsetModeが先に見出しを更新済みの場合は触らない（戻る操作等で残った場合のみセール表記へ戻す）
+    var h1 = document.querySelector("header.hero h1");
+    if (h1 && h1.textContent.indexOf("実績チェック") >= 0) {
+      h1.innerHTML = '<span class="xbox">XBOX</span>セールチェック';
+      document.title = "XBOXセールチェック";
+    }
   }
   tabBtn.addEventListener("click", function () { pushHash(); activate(); });
   ["modeSale", "modeGp", "modeNews"].forEach(function (id) {
