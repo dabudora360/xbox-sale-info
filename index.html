@@ -143,15 +143,12 @@
       .endbadge { background: rgba(10, 12, 10, .78); color: #fff; font-weight: 700; font-size: 11px; padding: 3px 7px; border-radius: 6px; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
       .endbadge.soon { background: var(--danger); }
       .coverfoot .endbadge { white-space: normal; text-align: right; line-height: 1.35; }
-      /* ポスターモード（Game Pass チェック：カバーを大きく） */
-      body.mode-gp.poster .grid { grid-template-columns: repeat(auto-fill, minmax(248px, 1fr)); gap: 22px 16px; }
       @media (max-width: 720px) {
-        body.mode-gp.poster .grid { grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 14px 10px; }
         .endbadge.gpend { display: block; font-size: 10px; }
       }
-      /* 表示数を減らす（コンパクト表示：四角画像＋タイトル＋値段だけ） */
-      body.compact .grid, body.mode-gp.poster.compact .grid { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 14px 10px; }
-      @media (max-width: 720px) { body.compact .grid, body.mode-gp.poster.compact .grid { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 10px 8px; } }
+      /* 情報量を減らす（コンパクト表示：四角画像＋タイトル＋値段だけ。割引率・終了カウントも隠す） */
+      body.compact .grid { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 14px 10px; }
+      @media (max-width: 720px) { body.compact .grid { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 10px 8px; } }
       body.compact .cover { aspect-ratio: 1 / 1; }
       body.compact .cover a.coverlink { display: block; width: 100%; height: 100%; }
       body.compact .card-body { padding: 8px 10px 10px; }
@@ -161,10 +158,11 @@
       body.compact .price { font-size: 16px; }
       body.compact .disc { font-size: 12px; padding: 2px 7px; }
       body.compact .newbadge { font-size: 10px; padding: 2px 6px; }
+      body.compact .coverfoot { display: none; }
       @media (max-width: 720px) { .endbadge { display: none; } .end { display: block; } .coverfoot { left: 8px; right: auto; flex-direction: row; align-items: center; } }
       .card-body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
       .card h2 { font-size: 14.5px; line-height: 1.4; margin: 0; font-weight: 700;
-        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
       .pub { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .rate { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
       .price-row { margin-top: 2px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -363,13 +361,12 @@
     <div class="wrap">
       <header class="hero">
         <div class="hero-inner">
-          <h1><span class="xbox">XBOX</span> セールチェック</h1>
+          <h1><span class="xbox">XBOX</span>セールチェック</h1>
           
           <div class="meta">
             <span class="saleOnly">セール <b>Microsoft Store</b></span>
             <span class="saleOnly">掲載 <b id="meta-count">2299件</b></span>
             <span>リスト基準日時 <b>2026年12月17日 16:25（日本時間）</b></span>
-            <span class="saleOnly">出典 <a href="https://www.microsoft.com/ja-jp/store/deals/games/xbox" target="_blank" rel="noopener"><b>Microsoft Store 公式セールページ</b></a></span>
           </div>
         </div>
       </header>
@@ -382,7 +379,7 @@
       <div class="menuwrap"><button type="button" id="menuBtn" class="menubtn" aria-expanded="true">メニューを閉じる △</button></div>
       <div class="controls" id="controls">
         <div class="modetabs" role="tablist">
-          <button type="button" id="modeSale" class="modetab on" role="tab" aria-selected="true">セールチェック</button>
+          <button type="button" id="modeSale" class="modetab on" role="tab" aria-selected="true">XBOXセールチェック</button>
           <button type="button" id="modeGp" class="modetab" role="tab" aria-selected="false">XBOX Game Pass チェック</button>
           <button type="button" id="modeNews" class="modetab" role="tab" aria-selected="false">XBOXニュースチェック</button>
         </div>
@@ -397,6 +394,10 @@
             <button type="button" id="storeFpd" class="tgl" aria-pressed="false">Free Play Days</button>
             <button type="button" id="storePc" class="tgl" aria-pressed="false">PCゲーム</button>
           </div>
+        </div>
+        <div class="sel" id="compactRow" style="flex:0 1 auto;">
+          <label>表示</label>
+          <button type="button" id="compactTgl" class="tgl" aria-pressed="false">情報量を減らす</button>
         </div>
         <div class="search">
           <label for="q" style="display:block;font-size:11px;color:var(--ink-3);margin-bottom:2px;">タイトル検索</label>
@@ -433,10 +434,6 @@
           <label for="psSel">1ページ表示数</label>
           <select id="psSel" aria-label="1ページに表示する件数"><option value="10">10件</option><option value="20">20件</option><option value="30">30件</option><option value="40">40件</option><option value="50">50件</option><option value="60">60件</option><option value="70">70件</option><option value="80">80件</option><option value="90">90件</option><option value="100">100件</option></select>
         </div>
-        <div class="sel" id="compactRow" style="flex:0 1 auto;">
-          <label>表示</label>
-          <button type="button" id="compactTgl" class="tgl" aria-pressed="false">表示数を減らす</button>
-        </div>
         <div class="sel" id="saleToggles" style="flex:0 1 auto;">
           <label>表示切替</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -461,7 +458,6 @@
             <button type="button" id="gpPrem" class="tgl" aria-pressed="false">Premium</button>
             <button type="button" id="gpLeave" class="tgl" aria-pressed="false">まもなく消える</button>
             <button type="button" id="gpSoon" class="tgl" aria-pressed="false">そろそろ消えるかも</button>
-            <button type="button" id="gpPoster" class="tgl" aria-pressed="false">ポスターモード</button>
             <button type="button" id="gpEa" class="tgl" aria-pressed="false">EA Play</button>
             <button type="button" id="gpUbip" class="tgl" aria-pressed="false">Ubisoft+ Premium</button>
           </div>
@@ -491,7 +487,6 @@
           <button type="button" class="tgl" data-ntab="free" aria-pressed="false">無料・フリープレイ</button>
           <button type="button" class="tgl" data-ntab="upd" aria-pressed="false">アプデ・パッチノート</button>
           <button type="button" class="tgl" data-ntab="feat" aria-pressed="false">インタビュー・特集</button>
-          <button type="button" class="tgl" data-ntab="jp" aria-pressed="false">国内発売確定</button>
           <button type="button" class="tgl" data-ntab="week" aria-pressed="false">今週発売のゲーム</button>
           <button type="button" class="tgl" data-ntab="ach" aria-pressed="false">実績情報</button>
           <button type="button" class="tgl" data-ntab="end" aria-pressed="false">サーバー終了・配信終了</button>
@@ -718,9 +713,7 @@
             ctx.fillStyle = "#000000";
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
-            ctx.font = "700 46px sans-serif";
-            ctx.fillText("合計 " + entries.length + "本", S / 2, 92);
-            var gridTop = 150, gridBottom = S - 150;
+            var gridTop = 56, gridBottom = S - 150;
             var n = entries.length;
             var cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : n <= 16 ? 4 : 5;
             var rows = Math.ceil(n / cols);
@@ -765,11 +758,11 @@
               else { jpP += Number(e.price) || 0; jpM += Number(e.msrp) || 0; }
             });
             var parts = [];
-            if (jpP) parts.push("合計 " + yen(jpP));
-            if (usP) parts.push("合計 $" + usP.toFixed(2));
+            if (jpP) parts.push("￥" + jpP.toLocaleString("ja-JP") + "円");
+            if (usP) parts.push("$" + usP.toFixed(2));
             ctx.fillStyle = "#000000";
             ctx.font = "700 44px sans-serif";
-            ctx.fillText(parts.join(" + "), S / 2, S - 76);
+            ctx.fillText("合計" + entries.length + "本　" + parts.join(" + "), S / 2, S - 76);
             cv.toBlob(function (b) {
               if (b) {
                 var url = URL.createObjectURL(b);
@@ -1193,7 +1186,7 @@
         for (var i = 0; i < pts.length; i++) { if (pts[i][1] < mn) mn = pts[i][1]; if (pts[i][1] > mx) mx = pts[i][1]; }
         return it.p === mn && mn < mx;
       }
-      var GP_PLAN_LABEL = { ess: "エッセンシャル", prem: "プレミアム", ult: "Ultimate", pcgp: "PC Game Pass", ea: "EA Play", ubi: "Ubisoft+" };
+      var GP_PLAN_LABEL = { ess: "Essential", prem: "Premium", ult: "Ultimate", pcgp: "PC Game Pass", ea: "EA Play", ubi: "Ubisoft+" };
       function gpDays(it) {
         if (!it.ad) return 0;
         var t = Date.parse(it.ad + "T00:00:00+09:00");
@@ -1375,7 +1368,7 @@
         state.sort = "newest";
         renderGpNews();
         var h1 = document.querySelector("header.hero h1");
-        if (h1) h1.innerHTML = news ? '<span class="xbox">XBOX</span> ニュースチェック' : gp ? '<span class="xbox">XBOX</span> Game Pass チェック' : '<span class="xbox">XBOX</span> セールチェック';
+        if (h1) h1.innerHTML = news ? '<span class="xbox">XBOX</span> ニュースチェック' : gp ? '<span class="xbox">XBOX</span> Game Pass チェック' : '<span class="xbox">XBOX</span>セールチェック';
         document.title = news ? "XBOXニュースチェック" : gp ? "XBOX Game Pass チェック" : "XBOXセールチェック";
         if (news) {
           var mcn = document.getElementById("meta-count");
@@ -1400,7 +1393,7 @@
       var newsSrc = "all";
       var newsJp = false;
       var newsPer = "all";
-      var NEWS_CATS = { all: "最新情報", ach: "実績情報", end: "終了・配信終了", rev: "レビュー", free: "無料・フリープレイ", upd: "アプデ・パッチ", feat: "インタビュー・特集", jp: "国内発売確定" };
+      var NEWS_CATS = { all: "最新情報", ach: "実績情報", end: "終了・配信終了", rev: "レビュー", free: "無料・フリープレイ", upd: "アプデ・パッチ", feat: "インタビュー・特集" };
       var NEWS_JP_SOURCES = ["Xbox Wire JA", "IGN Japan", "4Gamer", "ファミ通", "GAME Watch", "AUTOMATON", "doope"];
       // ソース表記：「IGN US」は「IGN」に読み替える（埋め込み済みの過去記事・関連記事も含む）
       NEWS_ITEMS.forEach(function (n) {
@@ -1562,43 +1555,52 @@
         p.hidden = false;
         p.scrollIntoView({ block: "nearest" });
       }
-      // 第2回：今週発売のゲーム（月曜〜日曜。発売日が確実に読み取れる記事だけ）
+      // 今週発売のゲーム：ストアの新着ゲーム（発売日から1週間以内）をセールチェック風カードで表示
+      // データは ach-recent.json（ach-meta.json の発売日から生成。update.mjs が更新時に再生成）
+      var weekRecentCache = null;
       function renderWeekReleases() {
         var box = document.getElementById("newsList");
         var ne = document.getElementById("newsEmpty");
-        var nowJ = new Date(Date.now() + 9 * 3600 * 1000);
-        var dow = nowJ.getUTCDay();
-        var mon = new Date(Date.UTC(nowJ.getUTCFullYear(), nowJ.getUTCMonth(), nowJ.getUTCDate() - ((dow + 6) % 7)));
-        var sun = new Date(mon.getTime() + 6 * 24 * 3600 * 1000);
-        var monS = mon.toISOString().slice(0, 10), sunS = sun.toISOString().slice(0, 10);
-        var list = [];
-        NEWS_ITEMS.forEach(function (n) {
-          if (n.s === "Reddit") return;
-          if (!/発売|配信開始|リリース/.test(n.t || "")) return;
-          // 日付はタイトルだけから読む（説明文の日付は発表日等の別日付のことがあるため）
-          var rd = newsReleaseDateFromText(n.t || "");
-          if (!rd || rd < monS || rd > sunS) return;
-          list.push({ n: n, rd: rd });
-        });
-        list.sort(function (a, b) { return a.rd.localeCompare(b.rd) || String(b.n.d).localeCompare(String(a.n.d)); });
-        if (!list.length) {
-          box.innerHTML = "";
-          ne.textContent = "今週（" + newsFmtMD(monS) + "〜" + newsFmtMD(sunS) + "）に発売されるゲームは見つかりませんでした（発売日が読み取れる記事がありません）。";
-          ne.hidden = false;
-          var mcn0 = document.getElementById("meta-count");
-          if (mcn0) mcn0.textContent = "0件";
-          return;
+        function draw(items) {
+          var today = newsJstDate(new Date().toISOString());
+          var from = new Date(Date.now() + 9 * 3600 * 1000 - 6 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+          var list = (items || []).filter(function (it) { return it.dt && it.dt >= from && it.dt <= today; });
+          list.sort(function (a, b) { return String(b.dt).localeCompare(String(a.dt)); });
+          if (!list.length) {
+            box.innerHTML = "";
+            ne.textContent = "直近1週間に発売されたゲームは見つかりませんでした。";
+            ne.hidden = false;
+          } else {
+            box.innerHTML = '<div class="grid" style="margin-top:4px">' + list.map(function (it) {
+              var store = "https://www.xbox.com/ja-JP/games/store/_/" + it.id;
+              var price = "";
+              var sale = (typeof ITEMS !== "undefined" ? ITEMS : []).concat(typeof ITEMS_PC !== "undefined" ? ITEMS_PC : [])
+                .filter(function (x) { return x.id === it.id; })[0];
+              if (sale) price = '<div class="price-row"><span class="price">' + yen(sale.p) + '</span>' +
+                (sale.m > sale.p ? '<span class="msrp">' + yen(sale.m) + '</span>' : '') +
+                (sale.pct ? '<span class="disc" style="position:static">-' + sale.pct + '%</span>' : '') + '</div>';
+              return '<article class="card"><div class="cover">' +
+                (it.img ? '<img loading="lazy" referrerpolicy="no-referrer" src="' + escapeAttr(it.img) + '" alt="">' : '<span class="no-cover">' + escapeHTML(it.t) + '</span>') +
+                '</div><div class="card-body"><h2>' + escapeHTML(it.t) + '</h2>' +
+                (it.pub ? '<div class="pub">' + escapeHTML(it.pub) + '</div>' : '') +
+                '<div class="taline"><span>' + newsFmtMD(it.dt) + '発売</span>' +
+                (it.n ? '<span>' + it.n + '実績 ' + Number(it.g).toLocaleString("ja-JP") + 'G</span>' : '') + '</div>' +
+                price +
+                '<div class="btnstack"><a class="pinbtn" href="' + store + '" target="_blank" rel="noopener">ストアで見る</a></div>' +
+                '</div></article>';
+            }).join("") + '</div>';
+            ne.hidden = true;
+          }
+          var mcn = document.getElementById("meta-count");
+          if (mcn) mcn.textContent = list.length + "件";
         }
-        box.innerHTML = list.map(function (e) {
-          var n = e.n;
-          return '<div class="newsItem"><a class="newsMain" href="' + escapeAttr(n.u) + '" target="_blank" rel="noopener">' +
-            '<div class="newsMeta"><span class="newsSrc">' + escapeHTML(n.s) + '</span><span class="newsCat">' + newsFmtMD(e.rd) + '発売</span><span>' + newsRelTime(n.d) + '</span></div>' +
-            '<div class="newsTitle">' + escapeHTML(n.t) + '</div>' +
-            (n.p ? '<div class="newsSnip">' + escapeHTML(n.p) + '</div>' : "") + '</a></div>';
-        }).join("");
+        if (weekRecentCache) { draw(weekRecentCache); return; }
+        box.innerHTML = '<div class="empty">読み込み中…</div>';
         ne.hidden = true;
-        var mcn = document.getElementById("meta-count");
-        if (mcn) mcn.textContent = list.length + "件";
+        fetch("ach-recent.json?v=" + (typeof SNAP_DATE !== "undefined" ? SNAP_DATE : "1"))
+          .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+          .then(function (d) { weekRecentCache = d.items || []; draw(weekRecentCache); })
+          .catch(function () { weekRecentCache = []; draw([]); });
       }
       function populateNewsSrc() {
         var sel = document.getElementById("newsSrc");
@@ -1713,17 +1715,6 @@
       document.getElementById("gpSoon").addEventListener("click", function () { setGpFilter("soon"); });
       document.getElementById("gpUbip").addEventListener("click", function () { setGpFilter("ubip"); });
       document.getElementById("gpOverseas").addEventListener("click", function () { setGpFilter("overseas"); });
-      function syncPoster() {
-        document.body.classList.toggle("poster", state.poster);
-        var b = document.getElementById("gpPoster");
-        if (b) { b.classList.toggle("on", state.poster); b.setAttribute("aria-pressed", state.poster ? "true" : "false"); }
-      }
-      document.getElementById("gpPoster").addEventListener("click", function () {
-        state.poster = !state.poster;
-        try { localStorage.setItem("xbox-gp-poster", state.poster ? "1" : "0"); } catch (e) {}
-        syncPoster();
-      });
-      (function () { try { state.poster = localStorage.getItem("xbox-gp-poster") === "1"; } catch (e) {} syncPoster(); })();
       function syncCompact() {
         document.body.classList.toggle("compact", !!state.compact);
         var b = document.getElementById("compactTgl");
@@ -1841,6 +1832,6 @@
       (function () { var s = null; try { s = localStorage.getItem("xbox-sale-store"); } catch (e) {} if (["us", "gp", "gp_us", "pc", "pc_us", "fpd", "fpd_us", "free", "free_us"].indexOf(s) >= 0) setStore(s, true); else render(); })();
 
     </script>
-  <script src="ach-check.js?v=20261217"></script>
+  <script src="ach-check.js?v=20261217c"></script>
   </body>
 </html>
