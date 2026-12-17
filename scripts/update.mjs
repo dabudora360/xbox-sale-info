@@ -2103,6 +2103,37 @@ async function fetchIncludedInSubscriptionIds(locale, market, subId = 'CFQ7TTC0Q
     console.log(`実績数の埋め込みに失敗（セール本体は継続）: ${e.message}`);
   }
 
+  // HowLongToBeat 時間（2026-12-17 追加）: TAコンプ時間が無いアイテムへの代替表示用。
+  // hltb-extras.json は {productId: [メインH, メイン+サブH, コンプH, hltbId]} で
+  // scripts/fetch_hltb.py（トップアップ時にスクリプト実行、トークンほぼゼロ）が更新する。
+  // TA時間が取れているアイテムと DLC には付けない（TA表示が優先）。
+  try {
+    let hltbExtras = {};
+    try { hltbExtras = JSON.parse(readFileSync(join(ROOT, 'hltb-extras.json'), 'utf8')); } catch { hltbExtras = {}; }
+    let hltbCount = 0;
+    const applyHltb = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (const it of arr) {
+        if (!it) continue;
+        const hl = hltbExtras[it.id];
+        const hasTaTime = it.x && it.x[2] != null;
+        if (hl && !it.dlc && !hasTaTime && hl.some((v, i) => i < 3 && v != null)) {
+          if (!it.hl) hltbCount++;
+          it.hl = hl;
+        } else {
+          delete it.hl;
+        }
+      }
+    };
+    [jpItems, pcItems, usItems, oldUsItems, gpItems, oldGpItems, fpdItems, oldFpdItems,
+     gpUsDealItems, oldGpUsDealItems, fpdUsItems, oldFpdUsItems, freeItems, oldFreeItems,
+     freeUsItems, oldFreeUsItems, gpCatItems, oldGpCatItems, gpUsItems, oldGpUsItems,
+     gpSoonItems, oldGpSoon, ubipItems, oldUbipItems].forEach(applyHltb);
+    console.log(`HLTB時間埋め込み: ${hltbCount} ゲーム（hltb-extras ${Object.keys(hltbExtras).length} 件）`);
+  } catch (e) {
+    console.log(`HLTB時間の埋め込みに失敗（セール本体は継続）: ${e.message}`);
+  }
+
   // PREV_IDS ← 差し替え前の ITEMS のID一覧
   const prevSpan = extractArray(html, 'var PREV_IDS =');
   html = html.slice(0, prevSpan.open) + JSON.stringify(oldIds) + html.slice(prevSpan.close + 1);
