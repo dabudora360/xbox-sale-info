@@ -4,7 +4,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261217g";
+  var VER = "20261217j";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -72,7 +72,17 @@
     "#achItems.ach-poster .ach-item{flex-direction:column;margin:0}",
     "#achItems.ach-poster .ach-item img.ic{width:100%;height:auto;aspect-ratio:16/9;object-fit:contain;background:var(--surface-2)}",
     "#achItems.ach-poster .ach-group{grid-column:1/-1}",
-    "@media(max-width:560px){.ach-row img.pkg,.ach-row .noimg{width:72px;height:72px}}"
+    ".ach-row .ttl,.ach-row img.pkg{cursor:pointer}",
+    ".ach-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin:8px 0}",
+    ".ach-card{border:1px solid var(--line);border-radius:12px;padding:8px;background:var(--surface);display:flex;flex-direction:column;min-width:0}",
+    ".ach-card img.pkg{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;background:var(--surface-2);cursor:pointer}",
+    ".ach-card .noimg{width:100%;aspect-ratio:2/3;border-radius:8px;background:var(--surface-2);display:flex;align-items:center;justify-content:center;color:var(--ink-3);font-size:12px;cursor:pointer}",
+    ".ach-card .ttl{font-weight:700;font-size:14px;line-height:1.35;margin-top:7px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer;min-height:3.9em}",
+    ".ach-card .ach-counts{font-size:12px;margin:4px 0}",
+    ".ach-card .ach-maker{font-size:11.5px}",
+    ".ach-card .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:6px}",
+    ".ach-card .acts .ach-btn{padding:6px 10px;font-size:12px}",
+    "@media(max-width:560px){.ach-row img.pkg,.ach-row .noimg{width:72px;height:72px}.ach-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}"
   ].join("\n");
   document.head.appendChild(css);
 
@@ -92,11 +102,13 @@
 
   var titles = null;      // [pid,title,img,n,g,secret,platform,titleId,enTitle,achKey]
   var byPid = {};
-  var saleSet = {}, gpSet = {}, enTitle = {}, liveImg = {};
+  var saleSet = {}, gpSet = {}, enTitle = {}, liveImg = {}, modalSet = {};
   function collectLive() {
     function scan(arr, set) { (arr || []).forEach(function (it) { if (it && it.id) { if (set) set[it.id] = 1; if (it.en) enTitle[it.id] = it.en; if (it.img && !liveImg[it.id]) liveImg[it.id] = it.img; } }); }
     try { scan(window.ITEMS, saleSet); scan(window.ITEMS_PC, saleSet); scan(window.ITEMS_US, null); } catch (e) {}
     try { scan(window.ITEMS_GPCAT, gpSet); scan(window.ITEMS_GP, gpSet); } catch (e) {}
+    // その他モーダル（index.html側 openModal / ALL_BY_ID）が開けるpid集合
+    try { [window.ITEMS, window.ITEMS_US, window.ITEMS_GP, window.ITEMS_PC, window.ITEMS_GPCAT, window.ITEMS_UBIP, window.ITEMS_GP_US, window.ITEMS_FPD_US, window.ITEMS_FREE, window.ITEMS_FREE_US].forEach(function (a) { scan(a, modalSet); }); } catch (e) {}
   }
   var changes = null;     // {newTitles:[{pid,date}], added:[{pid,date,ach:[name...]}]}
   var meta = {};          // pid -> [publisher, developer, releaseDate]
@@ -109,7 +121,7 @@
   function metaOf(t) { return meta[t[0]] || ["", "", ""]; }
   function titleOf(t) { return settings.lang === "en" ? (t[8] || enTitle[t[0]] || t[1]) : t[1]; }
   function langBtnHtml(id) {
-    return '<button type="button" class="ach-btn" id="' + id + '">言語: ' + (settings.lang === "en" ? "English" : "日本語") + '</button>';
+    return '<button type="button" class="ach-btn" id="' + id + '">言語切り替え <span style="font-size:11px;opacity:.75">(' + (settings.lang === "en" ? "English" : "日本語") + ')</span></button>';
   }
   function toggleLang() { settings.lang = settings.lang === "en" ? "ja" : "en"; saveSettings(); panel.innerHTML = ""; render(); }
   function todayJst() { return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10); }
@@ -189,6 +201,8 @@
           return repScore(b) - repScore(a) || a[1].length - b[1].length || a._i - b._i;
         })[0];
         rows.forEach(function (t) { if (t !== rep) { t._dup = true; t._rep = rep[0]; } });
+        var mp = modalSet[rep[0]] ? rep[0] : (rows.filter(function (t) { return modalSet[t[0]]; }).sort(function (a, b) { return repScore(b) - repScore(a); })[0] || [])[0];
+        if (mp) rep._modalPid = mp;
       });
       view.total = titles.filter(function (t) { return !t._dup && t[3] > 0; }).length;
       view.updated = d.generated || "";
@@ -241,7 +255,6 @@
       '<button type="button" class="ach-btn" data-act="recent">最近見た</button>' +
       '<label style="font-size:13px;color:var(--ink-2)">シークレット実績 <select id="achSecret">' +
       '<option value="hide">隠す</option><option value="blur">ぼかしてタップで開く</option><option value="show">表示</option></select></label>' +
-      langBtnHtml("achLang") +
       '<span class="sp"></span>' +
       '<button type="button" class="ach-btn" data-act="gacha">実績10連ガチャ</button></div>' +
       '<div class="ach-search">' +
@@ -266,7 +279,6 @@
     document.getElementById("achBadge").value = settings.badge;
     document.getElementById("achMode").value = view.mode;
     document.getElementById("achSecret").addEventListener("change", function (e) { settings.secret = e.target.value; saveSettings(); render(); });
-    document.getElementById("achLang").addEventListener("click", toggleLang);
     document.getElementById("achSort").addEventListener("change", function (e) { settings.sort = e.target.value; saveSettings(); view.shown = 100; render(); });
     document.getElementById("achPlat").addEventListener("change", function (e) { settings.platform = e.target.value; saveSettings(); view.shown = 100; render(); });
     document.getElementById("achBadge").addEventListener("change", function (e) { settings.badge = e.target.value; saveSettings(); view.shown = 100; render(); });
@@ -314,19 +326,33 @@
     if (m[1] && m[1] !== m[0]) parts.push('開発元 ' + esc(m[1]));
     return parts.length ? '<div class="ach-maker">' + parts.join(' ／ ') + '</div>' : "";
   }
-  function rowHtml(t, extra) {
+  function countsHtml(t) {
+    return '<div class="ach-counts"><span>実績数 ' + t[3] + (t[5] ? '（シークレット実績 ' + t[5] + '）' : '') + '</span><span>合計 ' + t[4].toLocaleString() + 'G</span>' +
+      '<span>' + addedCountText(t) + (t[3] === 0 ? "実績なし／未収集" : "") + '</span></div>';
+  }
+  function actsHtml(t) {
     var pins = lsGet(LS.pin, []);
     var pinned = pins.indexOf(t[0]) >= 0;
-    return '<div class="ach-row">' +
-      (t[2] ? '<img class="pkg" loading="lazy" src="' + esc(t[2]) + '" alt="">' : '<div class="noimg">画像なし</div>') +
-      '<div class="body"><div class="ttl">' + esc(titleOf(t)) + '</div>' + badges(t) + makerHtml(t) +
-      (extra || "") +
-      '<div class="ach-counts"><span>実績数 ' + t[3] + (t[5] ? '（シークレット実績 ' + t[5] + '）' : '') + '</span><span>合計 ' + t[4].toLocaleString() + 'G</span>' +
-      '<span>' + addedCountText(t) + (t[3] === 0 ? "実績なし／未収集" : "") + '</span></div>' +
-      '<div class="acts"><button type="button" class="ach-btn ach-big" data-ach-open="' + esc(t[0]) + '">実績一覧</button>' +
+    var mp = t._modalPid || (modalSet[t[0]] ? t[0] : "");
+    // その他: モーダルデータがあれば index.html 側の全体ハンドラ [data-open] でその他ウィンドウを開く。
+    // 無いタイトル（360/WP/GFWL・非掲載）は従来のリンク集（TAで検索）を開閉するフォールバック。
+    return '<div class="acts">' +
       '<button type="button" class="ach-btn" data-ach-pin="' + esc(t[0]) + '">' + (pinned ? "ピン留め解除" : "ピン留め") + '</button>' +
-      '<button type="button" class="ach-btn" data-other="' + esc(t[0]) + '">その他</button>' +
-      '</div><div class="ach-other" data-otherbox="' + esc(t[0]) + '" hidden>' + otherLinks(t) + '</div></div></div>';
+      '<button type="button" class="ach-btn" data-other="' + esc(t[0]) + '"' + (mp ? ' data-open="' + esc(mp) + '"' : '') + '>その他</button>' +
+      '</div><div class="ach-other" data-otherbox="' + esc(t[0]) + '" hidden>' + otherLinks(t) + '</div>';
+  }
+  function rowHtml(t, extra) {
+    return '<div class="ach-row">' +
+      (t[2] ? '<img class="pkg" loading="lazy" data-ach-open="' + esc(t[0]) + '" src="' + esc(t[2]) + '" alt="">' : '<div class="noimg" data-ach-open="' + esc(t[0]) + '">画像なし</div>') +
+      '<div class="body"><div class="ttl" data-ach-open="' + esc(t[0]) + '">' + esc(titleOf(t)) + '</div>' + badges(t) + makerHtml(t) +
+      (extra || "") + countsHtml(t) + actsHtml(t) + '</div></div>';
+  }
+  // タイトル検索・4ボタン（新着実績/追加実績/新着ゲーム/新発売ゲーム）用カード。セールチェック風グリッド
+  function cardHtml(t, extra) {
+    return '<div class="ach-card">' +
+      (t[2] ? '<img class="pkg" loading="lazy" data-ach-open="' + esc(t[0]) + '" src="' + esc(t[2]) + '" alt="">' : '<div class="noimg" data-ach-open="' + esc(t[0]) + '">画像なし</div>') +
+      '<div class="ttl" data-ach-open="' + esc(t[0]) + '">' + esc(titleOf(t)) + '</div>' + badges(t) + makerHtml(t) +
+      (extra || "") + countsHtml(t) + actsHtml(t) + '</div>';
   }
   function bindRows(body) {
     body.querySelectorAll("[data-ach-open]").forEach(function (b) {
@@ -334,6 +360,7 @@
     });
     body.querySelectorAll("[data-other]").forEach(function (b) {
       b.addEventListener("click", function () {
+        if (b.hasAttribute("data-open")) return; // その他ウィンドウはindex.html側ハンドラが開く
         var box = body.querySelector('[data-otherbox="' + b.getAttribute("data-other") + '"]');
         if (box) box.hidden = !box.hidden;
       });
@@ -379,7 +406,7 @@
     var rows = filtered();
     var html = '<p style="color:var(--ink-2);font-size:13px">' + rows.length.toLocaleString() + '件ヒット（全' + (view.total || titles.length).toLocaleString() + 'タイトル）</p>';
     if (!rows.length) html += '<div class="ach-empty">条件に合うタイトルがありませんでした。</div>';
-    html += rows.slice(0, view.shown).map(function (t) { return rowHtml(t); }).join("");
+    if (rows.length) html += '<div class="ach-cards">' + rows.slice(0, view.shown).map(function (t) { return cardHtml(t); }).join("") + '</div>';
     if (rows.length > view.shown) html += '<div style="text-align:center;margin:12px"><button type="button" class="ach-btn ach-big" id="achMore">もっと見る</button></div>';
     body.innerHTML = html;
     bindRows(body);
@@ -438,11 +465,11 @@
         body.innerHTML = '<div class="ach-empty">' + (kind === "new" ? "新着実績はまだありません。" : "追加実績はまだありません。") + '</div>';
         return;
       }
-      body.innerHTML = items.map(function (x) {
-        var extra = '<div style="font-size:13px;color:var(--ink-2)">' + daysAgo(x.date) +
+      body.innerHTML = '<div class="ach-cards">' + items.map(function (x) {
+        var extra = '<div style="font-size:12px;color:var(--ink-2)">' + daysAgo(x.date) +
           (kind === "added" && x.ach ? "／追加: " + esc(x.ach.join("、")) : "") + '</div>';
-        return rowHtml(byPid[x.pid], extra);
-      }).join("");
+        return cardHtml(byPid[x.pid], extra);
+      }).join("") + '</div>';
       bindRows(body);
     });
   }
@@ -468,12 +495,14 @@
     }
     var html = '<p style="color:var(--ink-2);font-size:13px">' + esc(head) + '：' + rows.length.toLocaleString() + '件</p>';
     if (!rows.length) html += '<div class="ach-empty">該当するタイトルがありませんでした。</div>';
-    html += rows.slice(0, view.shown).map(function (t) {
+    var useCard = (kind === "upcoming" || kind === "released");
+    var listHtml = rows.slice(0, view.shown).map(function (t) {
       var d = metaOf(t)[2];
-      var extra = d ? '<div style="font-size:13px;color:var(--ink-2)">' +
+      var extra = d ? '<div style="font-size:12px;color:var(--ink-2)">' +
         (kind === "upcoming" ? "発売予定 " : "発売日 ") + esc(d) + '</div>' : "";
-      return rowHtml(t, extra);
+      return useCard ? cardHtml(t, extra) : rowHtml(t, extra);
     }).join("");
+    html += useCard ? '<div class="ach-cards">' + listHtml + '</div>' : listHtml;
     if (rows.length > view.shown) html += '<div style="text-align:center;margin:12px"><button type="button" class="ach-btn ach-big" id="achMore">もっと見る</button></div>';
     body.innerHTML = html;
     bindRows(body);
