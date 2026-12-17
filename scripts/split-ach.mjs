@@ -141,7 +141,7 @@ const indexJson = JSON.stringify(index);
 writeFileSync(join(outRoot, 'ach-index.json'), indexJson);
 
 // --- XBOX実績チェック用インデックス ---
-// titles: [key, タイトル, 画像, 実績数, 合計G, シークレット数, platform]
+// titles: [key, タイトル, 画像, 実績数, 合計G, シークレット数, platform, titleId, 英語タイトル(異なる場合のみ)]
 // 並びはレガシー→現行（タブの新着順 = 逆順表示で現行の新しい分が先に来る）
 const entries = Object.entries(achLists);
 const ordered = [
@@ -167,6 +167,8 @@ for (const [pid, entry] of ordered) {
     g,
     secret,
     entry.platform || 'current',
+    entry.tid ? String(entry.tid) : '',
+    entry.enTitle && entry.enTitle !== (entry.title || pid) ? entry.enTitle : '',
   ]);
   if (list.length) {
     const en = resolveEn(entry);
