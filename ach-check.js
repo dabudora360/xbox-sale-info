@@ -45,7 +45,7 @@
     ".ach-badges{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0}",
     ".ach-badge{font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--ink-2)}",
     ".ach-badge.sale{color:#ffd75e;border-color:#a8842a}.ach-badge.gp{color:#7ee2a0;border-color:#2a7a44}",
-    ".ach-counts{display:grid;grid-template-columns:repeat(2,minmax(110px,auto));gap:2px 16px;font-size:13px;color:var(--ink-2);margin:6px 0}",
+    ".ach-counts{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:13px;color:var(--ink-2);margin:6px 0}",
     ".ach-row .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}",
     ".ach-big{padding:10px 22px;font-size:15px}",
     ".ach-item{display:flex;gap:12px;border:1px solid var(--line);border-radius:10px;padding:9px;margin:7px 0;background:var(--surface);align-items:flex-start}",
@@ -244,9 +244,6 @@
   }
   function otherLinks(t) {
     var h = "";
-    if (!t[6] || t[6] === "current") {
-      h += '<a class="ach-btn" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.xbox.com/ja-JP/games/store/_/' + esc(t[0]) + '">ストアで見る</a>';
-    }
     h += '<a class="ach-btn" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.trueachievements.com/searchresults.aspx?search=' + encodeURIComponent(enTitle[t[0]] || t[1]) + '">TAで検索</a>';
     return h;
   }
