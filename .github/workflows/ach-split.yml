@@ -1,8 +1,9 @@
 name: 実績一覧 分割生成
 
-# リポジトリルートに置いた ach-lists.json.gz（マスター圧縮版、25MB上限回避用）から
-# ach/<productId>.json 分割ファイルと ach-index.json を生成し、
-# マスター（ach-lists.json / ach-lists.json.gz）をリポジトリから外してコミットする。
+# リポジトリルートに置いた ach-lists.json.gz（マスター圧縮版、25MB上限回避用。
+# 全カタログ統合後は25MBを超えるため ach-lists.json.gz.part01, part02, ... に
+# 分割して置き、ここで結合する）から ach/<key>.json 分割ファイルと各インデックスを生成し、
+# マスター（ach-lists.json / ach-lists.json.gz / .part*）をリポジトリから外してコミットする。
 # 手動実行のみ。マスターを差し替えて再実行すれば全件再生成できる（土曜の全カタログ統合等）。
 on:
   workflow_dispatch:
@@ -28,6 +29,13 @@ jobs:
         with:
           node-version: '20'
 
+      - name: マスター分割パートを結合
+        run: |
+          if ls ach-lists.json.gz.part* >/dev/null 2>&1; then
+            cat ach-lists.json.gz.part* > ach-lists.json.gz
+            ls -la ach-lists.json.gz*
+          fi
+
       - name: 実績一覧を分割生成
         run: node scripts/split-ach.mjs --migrate
 
@@ -35,8 +43,8 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add -A ach ach-index.json
-          for f in ach-lists.json ach-lists.json.gz; do git add -A -- "$f" 2>/dev/null || true; done
+          git add -A ach ach-index.json ach-check-index.json ach-names.json ach-changes.json
+          for f in ach-lists.json ach-lists.json.gz ach-lists.json.gz.part*; do git add -A -- "$f" 2>/dev/null || true; done
           if git diff --cached --quiet; then
             echo '変更なし'
           else
