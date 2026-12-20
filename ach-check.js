@@ -5,7 +5,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261220b";
+  var VER = "20261220c";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja", compact: false };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -126,11 +126,15 @@
   }
   var changes = null;     // {newTitles:[{pid,date}], added:[{pid,date,ach:[name...]}]}
   var meta = {};          // pid -> [publisher, developer, releaseDate]
+  var metaQueue = [];     // 発売前検知キュー（未解決・発売日不明）[{t,fs,n,g,pid,rel}]
+  var metaUnknown = [];   // 先行収録済みで発売日不明の pid 一覧（GRASS等）
   var metaLoaded = false;
   function loadMeta() {
     if (metaLoaded) return Promise.resolve();
-    return fetchJson("ach-meta.json?v=" + VER).then(function (d) { meta = d.meta || {}; metaLoaded = true; })
-      .catch(function () { meta = {}; metaLoaded = true; });
+    return fetchJson("ach-meta.json?v=" + VER).then(function (d) {
+      meta = d.meta || {}; metaQueue = d.queue || []; metaUnknown = d.unknownRelease || [];
+      metaLoaded = true;
+    }).catch(function () { meta = {}; metaQueue = []; metaUnknown = []; metaLoaded = true; });
   }
   function metaOf(t) { return meta[t[0]] || ["", "", ""]; }
   function titleOf(t) { return settings.lang === "en" ? (t[8] || enTitle[t[0]] || t[1]) : t[1]; }
@@ -445,7 +449,9 @@
   function otherWindowHtml(t) {
     var it = liveItem[t[0]] || liveItem[t._modalPid] || null;
     var en = t[8] || enTitle[t[0]] || (it && it.en) || t[1];
-    var store = (it && it.url) || ("https://apps.microsoft.com/detail/" + t[0]);
+    var isQueue = !!t._queue;
+    var realPid = t[0].indexOf("queue:") === 0 ? "" : t[0];
+    var store = (it && it.url) || (realPid ? "https://apps.microsoft.com/detail/" + realPid : "");
     var img = t[2] || liveImg[t[0]] || (it && it.img) || "";
     var m = metaOf(t);
     var s = "";
@@ -455,6 +461,9 @@
     if (m[0]) sub.push("メーカー " + esc(m[0]));
     if (m[1] && m[1] !== m[0]) sub.push("開発元 " + esc(m[1]));
     if (m[2]) sub.push("発売日 " + esc(m[2]));
+    else if (isQueue && t._queue.rel) sub.push("発売日 " + esc(t._queue.rel));
+    else if (isQueue || t._unknownRelease) sub.push("発売日不明");
+    if (isQueue && t._queue.fs) sub.push("検知 " + esc(t._queue.fs));
     if (t[6] && t[6] !== "current") sub.push(esc({ "360": "Xbox 360", wp: "Windows Phone", gfwl: "GFWL" }[t[6]] || t[6]));
     if (sub.length) s += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">' + sub.join(" ／ ") + "</div>";
     if (it && it.pl && it.pl.length) {
@@ -465,13 +474,16 @@
       var msrp = it.m > it.p ? '<span class="msrp">' + (usd ? "$" + Number(it.m).toFixed(2) : fmtYen(it.m)) + "</span>" : "";
       s += '<div class="price-row"><span class="price">' + price + "</span>" + msrp + '<a class="mstore" href="' + esc(store) + '" target="_blank" rel="noopener">ストアで見る</a></div>';
       if (it.end) { var fe = fmtEndJst(it.end); if (fe) s += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">' + fe + "</div>"; }
-    } else {
+    } else if (store) {
       s += '<div class="price-row"><a class="mstore" href="' + esc(store) + '" target="_blank" rel="noopener">ストアで見る</a></div>';
     }
     if (it && it.sz) s += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">インストール容量 ' + fmtSizeMb(it.sz) + "</div>";
     if (it && it.rt) s += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">ストア評価 ★ ' + Number(it.rt[0]).toFixed(1) + "（" + Number(it.rt[1]).toLocaleString("ja-JP") + "件）</div>";
     // 実績セクション（セール側 taLine 相当）
-    var ach = '<div class="taline"><span>' + t[3] + "実績 " + Number(t[4]).toLocaleString("ja-JP") + "G</span>";
+    var ach = isQueue
+      ? '<div class="taline"><span>実績リスト未取得</span>' +
+        (t._queue.n ? "<span>公表 " + t._queue.n + "件/" + Number(t._queue.g || 0).toLocaleString("ja-JP") + "G</span>" : "") + "</div>"
+      : '<div class="taline"><span>' + t[3] + "実績 " + Number(t[4]).toLocaleString("ja-JP") + "G</span>";
     if (t[5]) ach += "<span>シークレット " + t[5] + "件</span>";
     var addN = 0, ae = addonEntry(t);
     if (ae && ae.kind === "confirmed" && ae.b < t[3]) addN = t[3] - ae.b;
@@ -490,13 +502,13 @@
     ach += "</div>";
     if (it && it.ac && it.ac[2] != null && it.ac[1] > 0) ach += '<div class="taline"><span>倍率 ' + String(parseFloat((it.ac[2] / it.ac[1]).toFixed(2))) + "</span></div>";
     s += '<div class="msec"><h4>実績</h4>' + ach + "</div>";
-    s += '<div class="msec"><h4>実績一覧</h4><button type="button" class="linkbtn" data-ach-other-list="' + esc(t[0]) + '">実績一覧を表示</button> ' +
+    if (realPid) s += '<div class="msec"><h4>実績一覧</h4><button type="button" class="linkbtn" data-ach-other-list="' + esc(t[0]) + '">実績一覧を表示</button> ' +
       '<a href="#ach/t/' + encodeURIComponent(t[0]) + '" data-ach-other-goto="' + esc(t[0]) + '" style="font-size:13px;">XBOX実績チェックで開く</a>' +
       '<div class="achlist" data-ach-other-box hidden></div></div>';
-    s += '<div class="msec"><h4>ギャラリー</h4><button type="button" class="linkbtn" data-ach-other-gallery="' + esc(t[0]) + '">ギャラリーを表示</button><div class="galbox" data-ach-other-galbox hidden></div></div>';
+    if (realPid) s += '<div class="msec"><h4>ギャラリー</h4><button type="button" class="linkbtn" data-ach-other-gallery="' + esc(t[0]) + '">ギャラリーを表示</button><div class="galbox" data-ach-other-galbox hidden></div></div>';
     var q = encodeURIComponent(en);
     s += '<div class="msec"><h4>リンク</h4><div class="links">' +
-      '<a class="store" href="' + esc(store) + '" target="_blank" rel="noopener">ストアで見る</a>' +
+      (store ? '<a class="store" href="' + esc(store) + '" target="_blank" rel="noopener">ストアで見る</a>' : "") +
       '<a href="https://www.trueachievements.com/search-results?search=' + q + '" target="_blank" rel="noopener">TAで検索</a>' +
       '<a href="' + (it && it.hl && it.hl[3] ? "https://howlongtobeat.com/game/" + it.hl[3] : "https://howlongtobeat.com/?q=" + q) + '" target="_blank" rel="noopener">HowLongToBeat</a>' +
       '<a href="https://www.dekudeals.com/search?q=' + q + '" target="_blank" rel="noopener">Deku Deals</a>' +
@@ -557,7 +569,12 @@
   }
   function bindRows(body) {
     body.querySelectorAll("[data-ach-open]").forEach(function (b) {
-      b.addEventListener("click", function () { openTitle(b.getAttribute("data-ach-open"), -1); });
+      b.addEventListener("click", function () {
+        var pid = b.getAttribute("data-ach-open");
+        var t = byPid[pid];
+        if (t && t._queue && pid.indexOf("queue:") === 0) { openOtherFallback(t); return; }
+        openTitle(pid, -1);
+      });
     });
     body.querySelectorAll("[data-other]").forEach(function (b) {
       b.addEventListener("click", function (ev) {
@@ -683,10 +700,41 @@
     var today = todayJst();
     var rows, head;
     if (kind === "upcoming") {
-      // 新着ゲーム: ストア登録済みで発売前（予約/ウィッシュリスト状態）。実績未実装（0件）も表示
+      // ストア新着: ストア登録済みで発売前（予約/ウィッシュリスト状態）。実績未実装（0件）も表示。
+      // その後ろに発売日不明分（発売前検知キュー＋先行収録済みで発売日不明）を
+      // 「発売日不明」表記で並べる（2026-12-20孝太指示）。
+      // 発売日が登録されれば ach-meta の発売日で通常位置へ移り、キュー側は
+      // pid/タイトル一致で除外するので二重表示にならない。
       rows = titles.filter(function (t) { var d = metaOf(t)[2]; return !t._dup && d && d > today; });
       rows.sort(function (a, b) { return metaOf(a)[2].localeCompare(metaOf(b)[2]); });
-      head = "ストア新着（発売予定・予約/ウィッシュリスト状態）";
+      var datedPids = {}, datedTitles = {};
+      rows.forEach(function (t) {
+        delete t._unknownRelease; delete t._queue; // 発売日登録済みは通常カード
+        datedPids[t[0]] = 1;
+        datedTitles[norm(t[1])] = 1;
+        if (t[8]) datedTitles[norm(t[8])] = 1;
+      });
+      var unknownRows = [];
+      metaUnknown.forEach(function (pid) {
+        var t = byPid[pid];
+        if (!t || t._dup || datedPids[pid]) return;
+        if (metaOf(t)[2]) return; // 発売日登録済み（未来なら通常位置、過去なら対象外）
+        t._unknownRelease = true;
+        unknownRows.push(t);
+      });
+      metaQueue.forEach(function (q) {
+        if (q.pid && datedPids[q.pid]) return; // 発売日付き通常カードへ差し替え済み
+        if (datedTitles[norm(q.t)]) return;
+        var base = q.pid ? byPid[q.pid] : null;
+        if (base && base[3] > 0) return; // 実績収録済みは通常行のみ
+        var pid = q.pid || ("queue:" + norm(q.t).replace(/ /g, "-"));
+        var t = base || [pid, q.t, "", 0, 0, 0, "current", "", q.t, null];
+        if (!base) { t._i = 1e9 + unknownRows.length; byPid[pid] = t; }
+        t._queue = q;
+        unknownRows.push(t);
+      });
+      rows = rows.concat(unknownRows);
+      head = "ストア新着（発売予定・予約/ウィッシュリスト状態／発売日不明含む）";
     } else if (kind === "released") {
       var from = new Date(Date.now() + 9 * 3600 * 1000 - 29 * 24 * 3600 * 1000).toISOString().slice(0, 10);
       rows = titles.filter(function (t) { var d = metaOf(t)[2]; return visibleTitle(t) && d && d >= from && d <= today; });
@@ -704,9 +752,20 @@
     var useCard = (kind === "upcoming" || kind === "released");
     var listHtml = rows.slice(0, view.shown).map(function (t) {
       var d = metaOf(t)[2];
-      var extra = d ? '<div style="font-size:12px;color:var(--ink-2)">' +
-        (kind === "upcoming" ? "発売予定 " : "発売日 ") + esc(d) + '</div>' : "";
-      return useCard ? cardHtml(t, extra, { badge: newBadgeHtml(kind === "released" ? d : (d && (new Date(d) - Date.now()) < 5 * 86400000 ? new Date(Date.now() - 3600000).toISOString() : "")) }) : rowHtml(t, extra);
+      var extra = "";
+      if (kind === "upcoming" && (t._queue || t._unknownRelease)) {
+        var rel = (t._queue && t._queue.rel) || "";
+        extra = '<div style="font-size:12px;color:var(--ink-2)">' +
+          (rel ? "発売日 " + esc(rel) + "（実績未取得）" : "発売日不明") +
+          (t._queue && t._queue.fs ? "／検知 " + esc(t._queue.fs) : "") + '</div>';
+      } else if (d) {
+        extra = '<div style="font-size:12px;color:var(--ink-2)">' +
+          (kind === "upcoming" ? "発売予定 " : "発売日 ") + esc(d) + '</div>';
+      }
+      var badgeDate = kind === "released" ? d
+        : (t._queue && t._queue.fs) ? t._queue.fs
+        : (d && (new Date(d) - Date.now()) < 5 * 86400000 ? new Date(Date.now() - 3600000).toISOString() : "");
+      return useCard ? cardHtml(t, extra, { badge: newBadgeHtml(badgeDate) }) : rowHtml(t, extra);
     }).join("");
     html += useCard ? '<div class="ach-cards">' + listHtml + '</div>' : listHtml;
     if (rows.length > view.shown) html += '<div style="text-align:center;margin:12px"><button type="button" class="ach-btn ach-big" id="achMore">もっと見る</button></div>';
