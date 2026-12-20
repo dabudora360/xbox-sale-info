@@ -75,6 +75,7 @@ STATE_DIR = os.path.join(
 STATE = os.path.join(STATE_DIR, "state.json")
 RESULT = os.path.join(STATE_DIR, "last-run.json")
 QUEUE = os.path.join(STATE_DIR, "prerelease-queue.json")
+META = os.path.join(HOME, "workspace/your_files/github-pages-kit/ach-meta.json")
 
 
 def icon_token(a):
@@ -219,6 +220,122 @@ def resolve_title_id(game):
     return None
 
 
+# --- ストアカタログ経由の解決（2026-12-20 Panzer Dragoon Zwei: Remake 漏れ） ---
+# XCT/検索だけでは、ストア登録済みでも XCT 未掲載の発売前タイトルを解決できない。
+# xbox.com 検索ページ埋め込みの SEARCH_GAMES 商品ID列 → DisplayCatalog（JP/US）で
+# タイトル正規化一致（完全一致のみ）した商品の AlternateIds XboxTitleId を取る。
+# 実績未取得でも発売日が未来なら実pid＋空リスト＋ach-meta で先行登録し、
+# 実績チェック「ストア新着」（発売日>今日、0件表示可）に出す。
+
+def _title_variants(game):
+    base = re.sub(r"\s*\([^)]*\)\s*$", "", game or "").strip()
+    out = []
+    for t in (game, base, re.sub(r"\s+xbox$", "", base, flags=re.I)):
+        n = norm_title(t)
+        if n and n not in out:
+            out.append(n)
+    return out
+
+
+def _store_search_pids(game):
+    pids = []
+    for locale in ("en-US", "ja-JP"):
+        url = (f"https://www.xbox.com/{locale}/Search/Results?q="
+               + urllib.parse.quote(game))
+        try:
+            body = http_get(url, timeout=25)
+        except Exception:  # noqa: BLE001
+            continue
+        for m in re.finditer(r"SEARCH_GAMES_SEARCHQUERY=[^\"]*\":\{\"type\":2,\"data\":\{\"products\":\[(.*?)\]\}", body):
+            for pid in re.findall(r'\"productId\":\"([0-9A-Za-z]{12})\"', m.group(1)):
+                pid = pid.upper()
+                if pid not in pids:
+                    pids.append(pid)
+        if pids:
+            break
+        time.sleep(1)
+    return pids[:24]
+
+
+def _display_catalog(pids, market, lang):
+    out = {}
+    for i in range(0, len(pids), 20):
+        url = (f"https://displaycatalog.mp.microsoft.com/v7.0/products"
+               f"?market={market}&languages={lang}&bigIds=" + ",".join(pids[i:i + 20]))
+        try:
+            data = json.loads(http_get(url, timeout=25))
+        except Exception:  # noqa: BLE001
+            continue
+        for prod in data.get("Products") or []:
+            out[str(prod.get("ProductId") or "").upper()] = prod
+    return out
+
+
+def _catalog_info(prod):
+    lp = (prod.get("LocalizedProperties") or [{}])[0]
+    tid = ""
+    for alt in prod.get("AlternateIds") or []:
+        if alt.get("IdType") == "XboxTitleId":
+            tid = str(alt.get("Value") or "")
+    img = ""
+    for im in lp.get("Images") or []:
+        if im.get("ImagePurpose") in ("Poster", "BoxArt") and im.get("Uri"):
+            img = "https:" + im["Uri"] + "?w=512"
+            break
+    rel = ((prod.get("MarketProperties") or [{}])[0].get("OriginalReleaseDate") or "")[:10]
+    return {"title": lp.get("ProductTitle") or "", "tid": tid, "img": img,
+            "publisher": lp.get("PublisherName") or "",
+            "developer": lp.get("DeveloperName") or "",
+            "release": rel if rel[:4] < "2100" else ""}
+
+
+def resolve_store(game):
+    """ストア検索→DisplayCatalogで解決。完全一致が一意な場合のみ dict を返す。"""
+    variants = _title_variants(game)
+    pids = _store_search_pids(game)
+    if not pids:
+        return None
+    hits = {}
+    for market, lang in (("US", "en-US"), ("JP", "ja-JP")):
+        for pid, prod in _display_catalog(pids, market, lang).items():
+            info = _catalog_info(prod)
+            if norm_title(info["title"]) not in variants:
+                continue
+            cur = hits.setdefault(pid, {"pid": pid})
+            if market == "JP":
+                cur.update({k: v for k, v in info.items() if v})
+                cur["title"] = info["title"] or cur.get("title", "")
+            else:
+                for k, v in info.items():
+                    cur.setdefault(k, v)
+                cur["enTitle"] = info["title"]
+    hits = {pid: h for pid, h in hits.items() if h.get("tid")}
+    if len(hits) != 1:
+        return None
+    return next(iter(hits.values()))
+
+
+def update_meta(pid, store):
+    """ach-meta.json（メーカー/開発元/発売日）へ反映。ファイルが無ければ作らない。"""
+    if not os.path.exists(META):
+        print("ach-meta.json not found, meta update skipped:", pid, flush=True)
+        return False
+    try:
+        data = json.load(open(META))
+    except Exception:  # noqa: BLE001
+        return False
+    entry = [store.get("publisher") or "", store.get("developer") or "",
+             store.get("release") or ""]
+    if data.setdefault("meta", {}).get(pid) == entry:
+        return False
+    data["meta"][pid] = entry
+    tmp = META + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, META)
+    return True
+
+
 def merge_synthetic(master):
     """ストア登録済み（実pid）と同じ titleId の合成pid tid-<tid> を統合削除。"""
     real_tids = {str(e["tid"]) for p, e in master.items()
@@ -238,8 +355,10 @@ async def prerelease_scan(client, url, sem, master, today, dry_run, seed=None,
     queue = {}
     if os.path.exists(QUEUE):
         queue = json.load(open(QUEUE))
-    known = {norm_title(e.get("title")) for e in master.values()}
-    known_tids = {str(e["tid"]) for e in master.values() if e.get("tid")}
+    known = {norm_title(e.get("title")) for e in master.values()
+             if isinstance(e.get("list"), list) and e["list"]}
+    known_tids = {str(e["tid"]) for e in master.values()
+                  if e.get("tid") and isinstance(e.get("list"), list) and e["list"]}
     cands = prerelease_candidates()
     if seed:
         parts = seed.split("|")
@@ -266,7 +385,11 @@ async def prerelease_scan(client, url, sem, master, today, dry_run, seed=None,
         tried += 1
         entry["lastTry"] = today
         entry["tries"] = entry.get("tries", 0) + 1
-        tid = entry.get("tid") or resolve_title_id(game)
+        store = resolve_store(game)
+        tid = (store or {}).get("tid") or entry.get("tid") or resolve_title_id(game)
+        if store:
+            entry["pid"] = store["pid"]
+            entry["release"] = store.get("release") or ""
         if not tid:
             entry["reason"] = "titleId-unresolved"
             print("prerelease pending (titleId unresolved):", game, flush=True)
@@ -287,20 +410,44 @@ async def prerelease_scan(client, url, sem, master, today, dry_run, seed=None,
             entry["reason"] = f"count-mismatch:{len(lst)}/{g}"
             print("prerelease mismatch:", game, len(lst), g,
                   "expected", entry.get("n"), entry.get("g"), flush=True)
+            # 実績未取得でも、ストア実在＋発売日が未来なら実pid・空リストで
+            # 先行登録して「ストア新着」に出す（キューには残して再試行する）
+            if store and (store.get("release") or "") > today:
+                pid = store["pid"]
+                if pid not in added_pids:
+                    added_pids.append(pid)
+                if not dry_run:
+                    cur = master.get(pid) or {}
+                    if not (isinstance(cur.get("list"), list) and cur["list"]):
+                        master[pid] = {"tid": tid, "list": [],
+                                       "title": store.get("title") or game,
+                                       "enTitle": store.get("enTitle") or "",
+                                       "img": store.get("img") or "",
+                                       "platform": "current", "fs": today,
+                                       "prerelease": True}
+                    update_meta(pid, store)
+                print("prerelease store-new placeholder:", game, pid,
+                      store.get("release"), flush=True)
             continue
-        pid = f"tid-{tid}"
+        pid = store["pid"] if store else f"tid-{tid}"
         print("prerelease added:", game, pid, len(lst), g, flush=True)
         if not dry_run:
             en_lst = await fetch_list(client, url, tid, sem, lang="en-US")
             en_pairs = [[a[0], a[2]] for a in en_lst]
             if en_pairs == [[a[0], a[2]] for a in lst]:
                 en_pairs = None
-            master[pid] = {"tid": tid, "list": lst, "title": game, "img": "",
+            master[pid] = {"tid": tid, "list": lst,
+                           "title": (store or {}).get("title") or game,
+                           "enTitle": (store or {}).get("enTitle") or "",
+                           "img": (store or {}).get("img") or "",
                            "platform": "current", "fs": today, "prerelease": True}
+            if store:
+                update_meta(pid, store)
             if en_pairs:
                 master[pid]["en"] = en_pairs
-        added_pids.append(pid)
-        new_records.append({"pid": pid, "date": today})
+        if pid not in added_pids:
+            added_pids.append(pid)
+            new_records.append({"pid": pid, "date": today})
         del queue[game]
     if not dry_run:
         os.makedirs(STATE_DIR, exist_ok=True)
