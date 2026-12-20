@@ -5,7 +5,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261220c";
+  var VER = "20261220e";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja", compact: false };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -68,14 +68,17 @@
     ".ach-group{font-weight:700;margin:14px 0 4px;color:var(--ink-2)}",
     ".ach-other{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}",
     ".ach-other[hidden]{display:none}",
-    "#achOtherModal{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:9998;display:flex;align-items:center;justify-content:center;padding:16px}",
-    "#achOtherModal .box{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:14px;max-width:430px;width:100%;max-height:86vh;overflow-y:auto;position:relative;box-shadow:var(--shadow)}",
+    "#achOtherModal{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:9998;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}",
+    "#achOtherModal .box{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:14px;max-width:430px;width:100%;max-height:86vh;overflow-y:auto;overflow-x:hidden;position:relative;box-shadow:var(--shadow);box-sizing:border-box;min-width:0}",
     "#achOtherModal .box h3{font-size:15px;margin:0 30px 4px 0;line-height:1.4}",
     "#achOtherModal .box .msec{margin-top:12px}",
     "#achOtherModal .box .msec h4{font-size:12px;color:var(--ink-2);margin:0 0 5px}",
     "#achOtherModal .galbox img{width:100%;border-radius:8px;display:block;margin-top:6px}",
     "#achOtherModal .ttl{font-weight:700;font-size:16px;margin-bottom:12px}",
-    "#achOtherModal .links{display:flex;gap:8px;flex-wrap:wrap}",
+    "#achOtherModal .box .msec{min-width:0;max-width:100%}",
+    "#achOtherModal .box img{max-width:100%}",
+    "#achOtherModal .links{display:flex;gap:8px;flex-wrap:wrap;max-width:100%;box-sizing:border-box;min-width:0}",
+    "#achOtherModal .links a{box-sizing:border-box;max-width:100%;flex:0 1 auto;white-space:normal;overflow-wrap:anywhere}",
     ".ach-maker{font-size:12.5px;color:var(--ink-2);margin:2px 0}",
     "#achItems.ach-poster{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}",
     "#achItems.ach-poster .ach-item{flex-direction:column;margin:0}",
@@ -400,10 +403,18 @@
     var mp = t._modalPid || (modalSet[t[0]] ? t[0] : "");
     // その他: モーダルデータがあれば index.html 側の全体ハンドラ [data-open] でその他ウィンドウを開く。
     // 無いタイトル（360/WP/GFWL・非掲載）は従来のリンク集（TAで検索）を開閉するフォールバック。
-    // カードの「実績を表示」は削除（2026-12-20孝太指示。タイトル/画像クリックで実績一覧が開く）。
+    // カードには「実績を表示」ボタンを出す（2026-12-20孝太指示で復活。
+    // タイトル/画像クリックでも実績一覧が開く）。ボタン順は
+    // ピン留め／実績を表示／その他。発売日不明キューカード（pidなし）は
+    // 実績一覧が無いので出さない。実績0件/未収集でも表示し、遷移先で
+    // 「実績なし／未収集です」と分かる形にする。
     // 行形式（ピン・最近見た・実績一覧ヘッダ）は従来通りピン留め／その他のみ。
+    var showBtn = (isCard && t[0].indexOf("queue:") !== 0)
+      ? '<button type="button" class="ach-btn" data-ach-open="' + esc(t[0]) + '">実績を表示</button>'
+      : "";
     return '<div class="acts">' +
       '<button type="button" class="ach-btn" data-ach-pin="' + esc(t[0]) + '">' + (pinned ? "ピン留め解除" : "ピン留め") + '</button>' +
+      showBtn +
       '<button type="button" class="ach-btn" data-other="' + esc(t[0]) + '"' + (mp ? ' data-open="' + esc(mp) + '"' : '') + '>その他</button>' +
       '</div>';
   }
@@ -930,7 +941,8 @@
             '<a target="_blank" rel="noopener" href="https://www.trueachievements.com/search-results?search=' + taNameQ + '">TAで検索</a>' +
             '<a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=' + taQ + '">Youtubeで検索</a></div></div></div>';
         });
-        document.getElementById("achItems").innerHTML = out || '<div class="ach-empty">表示できる実績がありません。</div>';
+        document.getElementById("achItems").innerHTML = out ||
+          '<div class="ach-empty">' + (list.length ? "表示できる実績がありません。" : "実績なし／未収集です。") + '</div>';
         var scope = document.getElementById("achItems");
         bindArt(scope, list, titleOf(t));
         scope.querySelectorAll("[data-unblur]").forEach(function (el) {
