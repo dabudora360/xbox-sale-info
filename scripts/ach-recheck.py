@@ -336,6 +336,60 @@ def update_meta(pid, store):
     return True
 
 
+def write_queue_meta(queue, master, today):
+    """発売前検知キューと発売日不明の先行収録分を ach-meta.json へ書き出す。
+
+    実績チェック「ストア新着」が、発売日確定分（発売日>今日）の後ろに
+    「発売日不明」として並べるための表示用データ（2026-12-20孝太指示
+    「発売日不明表記で載せて」）。毎回の prerelease_scan で再生成するので、
+    ストア解決・発売日取得が進めば自動で差し替わる:
+      - キュー分が解決して発売日（未来）が付く → 実pid＋ach-meta発売日で
+        通常の発売日付きカードになり、キュー側は pid 一致で表示側が除外
+        （二重表示なし）。実績まで取得できればキューから消える。
+      - 発売日不明の先行収録分（GRASS等）に発売日が登録される →
+        unknownRelease から外れ、未来日なら通常位置へ、過去日なら
+        ストア新着から消える。
+    既に実績収録済みのタイトル（JP名/enTitle一致・pidのリストあり）は
+    キュー表示から除外する。"""
+    if not os.path.exists(META):
+        print("ach-meta.json not found, queue meta skipped", flush=True)
+        return False
+    try:
+        data = json.load(open(META))
+    except Exception:  # noqa: BLE001
+        return False
+    known = {norm_title(e.get(k)) for e in master.values()
+             for k in ("title", "enTitle")
+             if isinstance(e.get("list"), list) and e["list"] and e.get(k)}
+    entries = []
+    for game in sorted(queue, key=lambda g: (queue[g].get("firstSeen", ""), g)):
+        e = queue[game]
+        pid = e.get("pid") or ""
+        if norm_title(game) in known:
+            continue
+        cur = master.get(pid) if pid else None
+        if cur and isinstance(cur.get("list"), list) and cur["list"]:
+            continue
+        entries.append({"t": game, "fs": e.get("firstSeen") or "",
+                        "n": e.get("n"), "g": e.get("g"),
+                        "pid": pid, "rel": e.get("release") or ""})
+    meta = data.get("meta") or {}
+    unknown = sorted(
+        pid for pid, e in master.items()
+        if e.get("prerelease") and not (meta.get(pid) or ["", "", ""])[2])
+    if data.get("queue") == entries and data.get("unknownRelease") == unknown:
+        return False
+    data["queue"] = entries
+    data["unknownRelease"] = unknown
+    tmp = META + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, META)
+    print("queue meta written:", len(entries), "queue /",
+          len(unknown), "unknownRelease", flush=True)
+    return True
+
+
 def merge_synthetic(master):
     """ストア登録済み（実pid）と同じ titleId の合成pid tid-<tid> を統合削除。"""
     real_tids = {str(e["tid"]) for p, e in master.items()
@@ -355,8 +409,9 @@ async def prerelease_scan(client, url, sem, master, today, dry_run, seed=None,
     queue = {}
     if os.path.exists(QUEUE):
         queue = json.load(open(QUEUE))
-    known = {norm_title(e.get("title")) for e in master.values()
-             if isinstance(e.get("list"), list) and e["list"]}
+    known = {norm_title(e.get(k)) for e in master.values()
+             for k in ("title", "enTitle")
+             if isinstance(e.get("list"), list) and e["list"] and e.get(k)}
     known_tids = {str(e["tid"]) for e in master.values()
                   if e.get("tid") and isinstance(e.get("list"), list) and e["list"]}
     cands = prerelease_candidates()
@@ -453,6 +508,9 @@ async def prerelease_scan(client, url, sem, master, today, dry_run, seed=None,
         os.makedirs(STATE_DIR, exist_ok=True)
         with open(QUEUE, "w") as f:
             json.dump(queue, f, ensure_ascii=False, indent=1)
+        # 「ストア新着」発売日不明表示用データを毎回再生成（解決・発売日
+        # 登録が進んだ分はここで通常表示へ差し替わり、二重表示しない）
+        write_queue_meta(queue, master, today)
     return added_pids, new_records, queue
 
 
