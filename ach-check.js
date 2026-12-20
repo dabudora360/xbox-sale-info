@@ -5,7 +5,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261220e";
+  var VER = "20261220f";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja", compact: false };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -405,11 +405,11 @@
     // 無いタイトル（360/WP/GFWL・非掲載）は従来のリンク集（TAで検索）を開閉するフォールバック。
     // カードには「実績を表示」ボタンを出す（2026-12-20孝太指示で復活。
     // タイトル/画像クリックでも実績一覧が開く）。ボタン順は
-    // ピン留め／実績を表示／その他。発売日不明キューカード（pidなし）は
-    // 実績一覧が無いので出さない。実績0件/未収集でも表示し、遷移先で
-    // 「実績なし／未収集です」と分かる形にする。
+    // ピン留め／実績を表示／その他。発売日不明キューカード（pidなし）も
+    // 全カード3ボタンに統一し、遷移先で「実績リスト未取得（取得待ちキュー）」
+    // と分かる形にする（2026-12-20公開後検証NG1）。実績0件/未収集も同様。
     // 行形式（ピン・最近見た・実績一覧ヘッダ）は従来通りピン留め／その他のみ。
-    var showBtn = (isCard && t[0].indexOf("queue:") !== 0)
+    var showBtn = isCard
       ? '<button type="button" class="ach-btn" data-ach-open="' + esc(t[0]) + '">実績を表示</button>'
       : "";
     return '<div class="acts">' +
@@ -493,7 +493,7 @@
     // 実績セクション（セール側 taLine 相当）
     var ach = isQueue
       ? '<div class="taline"><span>実績リスト未取得</span>' +
-        (t._queue.n ? "<span>公表 " + t._queue.n + "件/" + Number(t._queue.g || 0).toLocaleString("ja-JP") + "G</span>" : "") + "</div>"
+        (t._queue.n ? "<span>公表 " + t._queue.n + "件/" + Number(t._queue.g || 0).toLocaleString("ja-JP") + "G</span>" : "")
       : '<div class="taline"><span>' + t[3] + "実績 " + Number(t[4]).toLocaleString("ja-JP") + "G</span>";
     if (t[5]) ach += "<span>シークレット " + t[5] + "件</span>";
     var addN = 0, ae = addonEntry(t);
@@ -582,8 +582,6 @@
     body.querySelectorAll("[data-ach-open]").forEach(function (b) {
       b.addEventListener("click", function () {
         var pid = b.getAttribute("data-ach-open");
-        var t = byPid[pid];
-        if (t && t._queue && pid.indexOf("queue:") === 0) { openOtherFallback(t); return; }
         openTitle(pid, -1);
       });
     });
@@ -705,6 +703,17 @@
         return cardHtml(byPid[x.pid], extra, { badge: newBadgeHtml(x.date), noMaker: kind === "added" });
       }).join("") + '</div>';
       bindRows(body);
+    });
+  }
+  // 検知キュー行を byPid に実体化する（ストア新着表示と、queue: pid の
+  // 直接リンク/実績一覧画面の両方から使う）。表示可否の判定は呼び出し側。
+  function materializeQueue() {
+    metaQueue.forEach(function (q) {
+      var base = q.pid ? byPid[q.pid] : null;
+      var pid = q.pid || ("queue:" + norm(q.t).replace(/ /g, "-"));
+      var t = base || byPid[pid] || [pid, q.t, "", 0, 0, 0, "current", "", q.t, null];
+      if (!base && !byPid[pid]) { t._i = 1e9; byPid[pid] = t; }
+      if (!base || base[3] === 0) t._queue = q;
     });
   }
   function renderMetaList(body, kind) {
@@ -873,9 +882,26 @@
     pushHash(); render();
   }
   function renderTitle(body) {
+    materializeQueue();
     var t = byPid[view.pid];
     if (t && t._rep && byPid[t._rep]) t = byPid[t._rep];
     if (!t) { body.innerHTML = '<div class="ach-empty">タイトルが見つかりませんでした。</div>'; return; }
+    if (t._queue && t[3] === 0) {
+      // 発売前検知キュー（pidなし含む）: 実績リスト未取得の専用表示。
+      var q = t._queue;
+      var info = [q.rel ? "発売日 " + esc(q.rel) : "発売日不明"];
+      if (q.fs) info.push("検知 " + esc(q.fs));
+      if (q.n) info.push("公表 " + q.n + "件/" + Number(q.g || 0).toLocaleString("ja-JP") + "G");
+      body.innerHTML = '<div class="ach-bar"><button type="button" class="ach-btn" id="achBack">← 一覧に戻る</button></div>' + rowHtml(t) +
+        '<div class="ach-empty">実績リスト未取得（取得待ちキュー）<br>' + info.join(" ／ ") + '</div>';
+      bindRows(body);
+      document.getElementById("achBack").addEventListener("click", function () {
+        var r = view.returnTo || { kind: "upcoming", q: "", mode: "title", shown: 100 };
+        view.kind = r.kind; view.q = r.q || ""; view.mode = r.mode || "title"; view.shown = r.shown || 100;
+        view.pid = null; view.hl = -1; pushHash(); render();
+      });
+      return;
+    }
     body.innerHTML = '<div class="ach-empty">実績一覧を読み込み中…</div>';
     Promise.all([loadList(t[0]), loadChanges(), loadAddon()]).then(function (r) {
       var list = r[0].list, enList = r[0].en;
