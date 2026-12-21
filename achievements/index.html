@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <base href="../" />
+    <title>XBOX実績チェック | 実績一覧・新着実績・追加実績</title>
+    <!-- seo-base:start -->
+    <meta name="description" content="Xbox・Xbox 360・Windows Phone・Games for Windows LIVEの実績一覧、新着実績、追加実績、解除率を検索できる非公式チェックサイト。" />
+    <meta name="robots" content="index,follow,max-image-preview:large" />
+    <meta name="theme-color" content="#107c10" />
+    <link rel="canonical" href="https://dabudora360.github.io/xbox-sale-info/achievements/" />
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="ja_JP" />
+    <meta property="og:site_name" content="XBOXセールチェック" />
+    <meta property="og:title" content="XBOX実績チェック | 実績一覧・新着実績・追加実績" />
+    <meta property="og:description" content="Xbox・Xbox 360・Windows Phone・Games for Windows LIVEの実績一覧、新着実績、追加実績、解除率を検索できる非公式チェックサイト。" />
+    <meta property="og:url" content="https://dabudora360.github.io/xbox-sale-info/achievements/" />
+    <meta property="og:image" content="https://dabudora360.github.io/xbox-sale-info/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="XBOX実績チェック" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="XBOX実績チェック | 実績一覧・新着実績・追加実績" />
+    <meta name="twitter:description" content="Xbox・Xbox 360・Windows Phone・Games for Windows LIVEの実績一覧、新着実績、追加実績、解除率を検索できる非公式チェックサイト。" />
+    <meta name="twitter:image" content="https://dabudora360.github.io/xbox-sale-info/og.png" />
+    <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://dabudora360.github.io/xbox-sale-info/#website","url":"https://dabudora360.github.io/xbox-sale-info/","name":"XBOXセールチェック","inLanguage":"ja"},{"@type":"WebPage","@id":"https://dabudora360.github.io/xbox-sale-info/achievements/#webpage","url":"https://dabudora360.github.io/xbox-sale-info/achievements/","name":"XBOX実績チェック | 実績一覧・新着実績・追加実績","description":"Xbox・Xbox 360・Windows Phone・Games for Windows LIVEの実績一覧、新着実績、追加実績、解除率を検索できる非公式チェックサイト。","inLanguage":"ja","isPartOf":{"@id":"https://dabudora360.github.io/xbox-sale-info/#website"}},{"@type":"WebApplication","@id":"https://dabudora360.github.io/xbox-sale-info/achievements/#app","url":"https://dabudora360.github.io/xbox-sale-info/achievements/","name":"XBOX実績チェック","description":"Xbox・Xbox 360・Windows Phone・Games for Windows LIVEの実績一覧、新着実績、追加実績、解除率を検索できる非公式チェックサイト。","applicationCategory":"UtilitiesApplication","operatingSystem":"Web","inLanguage":"ja","isAccessibleForFree":true}]}</script>
+    <!-- seo-base:end -->
+    <style>
+      html { background: #f4f5f3; }
+      @media (prefers-color-scheme: dark) { html { background: #10130e; } }
+    </style>
+  </head>
+  <body>
+    <script>
+      // 軽量シェル: 固有SEO headを保ったまま、最新rootアプリを同じ画面として読み込む。
+      (function () {
+        function fail() {
+          document.body.innerHTML = '<p style="font-family:sans-serif;padding:24px">読み込みに失敗しました。<a href="../">トップへ戻る</a></p>';
+        }
+        fetch(new URL('../index.html', location.href), { cache: 'no-cache' }).then(function (r) {
+          if (!r.ok) throw new Error(r.status);
+          return r.text();
+        }).then(function (html) {
+          var doc = new DOMParser().parseFromString(html, 'text/html');
+          doc.querySelectorAll('head style').forEach(function (style) {
+            document.head.appendChild(document.importNode(style, true));
+          });
+          var scripts = Array.prototype.slice.call(doc.querySelectorAll('body script'));
+          scripts.forEach(function (script) { script.remove(); });
+          document.body.className = doc.body.className;
+          document.body.innerHTML = doc.body.innerHTML;
+          var chain = Promise.resolve();
+          scripts.forEach(function (old) {
+            chain = chain.then(function () {
+              return new Promise(function (resolve, reject) {
+                var script = document.createElement('script');
+                Array.prototype.forEach.call(old.attributes, function (attr) {
+                  if (attr.name !== 'src') script.setAttribute(attr.name, attr.value);
+                });
+                if (old.getAttribute('src')) {
+                  script.src = old.getAttribute('src');
+                  script.onload = resolve;
+                  script.onerror = reject;
+                  document.body.appendChild(script);
+                } else {
+                  script.textContent = old.textContent;
+                  document.body.appendChild(script);
+                  resolve();
+                }
+              });
+            });
+          });
+          return chain;
+        }).catch(fail);
+      })();
+    </script>
+  </body>
+</html>
