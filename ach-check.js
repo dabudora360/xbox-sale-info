@@ -5,7 +5,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261221h";
+  var VER = "20261221i";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -470,6 +470,71 @@
     }
     return galleryCache;
   }
+  // gallery.json はセール/GP掲載中心（約2,945件）で、実績チェックの全ストアタイトルは入っていない。
+  // 無い実pidは DisplayCatalog から直接スクリーンショットを取る（CORS許可あり、2026-12-21確認）。
+  var galleryPidCache = {};
+  function fetchCatalogGallery(pid, market, lang) {
+    var url = "https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=" +
+      encodeURIComponent(pid) + "&market=" + market + "&languages=" + lang;
+    return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (d) {
+        var p = (d.Products || [])[0] || {};
+        var lp = (p.LocalizedProperties || [])[0] || {};
+        var seen = {}, out = [];
+        (lp.Images || []).forEach(function (i) {
+          if (i.ImagePurpose !== "Screenshot" || !i.Uri || seen[i.Uri]) return;
+          seen[i.Uri] = 1;
+          out.push(i.Uri.indexOf("//") === 0 ? "https:" + i.Uri : i.Uri);
+        });
+        return out.slice(0, 12);
+      }).catch(function () { return []; });
+  }
+  function loadGalleryImages(pid) {
+    if (galleryPidCache[pid]) return galleryPidCache[pid];
+    galleryPidCache[pid] = loadGalleryData().then(function (gal) {
+      var imgs = gal && gal[pid];
+      if (imgs && imgs.length) return imgs;
+      return fetchCatalogGallery(pid, "JP", "ja-jp").then(function (jp) {
+        if (jp.length) return jp;
+        return fetchCatalogGallery(pid, "US", "en-us");
+      });
+    });
+    return galleryPidCache[pid];
+  }
+  function gallerySectionHtml(pid) {
+    return '<div class="msec"><h4>ギャラリー</h4><button type="button" class="linkbtn" data-ach-gallery="' +
+      esc(pid) + '">ギャラリーを表示</button><div class="galbox" data-galbox hidden></div></div>';
+  }
+  // index側モーダルの data-gallery は gallery.json しか見ないため、
+  // 実績チェック経由で開いた場合は自前ハンドラ（DisplayCatalogフォールバック付き）に差し替える。
+  function patchModalGallery() {
+    var mbody = document.getElementById("mbody");
+    if (!mbody) return;
+    mbody.querySelectorAll("[data-gallery]").forEach(function (b) {
+      b.setAttribute("data-ach-gallery", b.getAttribute("data-gallery"));
+      b.removeAttribute("data-gallery");
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var gb = e.target.closest ? e.target.closest("[data-ach-gallery]") : null;
+    if (!gb) return;
+    var box = gb.parentElement.querySelector("[data-galbox]");
+    if (!box) return;
+    if (!box.hidden) { box.hidden = true; return; }
+    box.hidden = false;
+    if (box.getAttribute("data-loaded")) return;
+    box.innerHTML = '<div class="taline"><span>読み込み中…</span></div>';
+    loadGalleryImages(gb.getAttribute("data-ach-gallery")).then(function (imgs) {
+      box.setAttribute("data-loaded", "1");
+      if (!imgs || !imgs.length) {
+        box.innerHTML = '<div class="taline"><span>ギャラリーはありません</span></div>';
+        return;
+      }
+      box.innerHTML = imgs.map(function (u) {
+        return '<a href="' + esc(u) + '" target="_blank" rel="noopener"><img loading="lazy" src="' + esc(u) + '?w=1080" alt=""></a>';
+      }).join("");
+    });
+  });
   // modalSetに無いタイトルでも、既存の豊富版モーダル（#mback/#mbody）と同じ見た目・構成で開く。
   // 簡易版（タイトル/メーカー/G・件/TA/閉じるだけ）は廃止。modalSet有無で見た目を変えないための単一経路。
   function openOtherRich(t) {
@@ -509,7 +574,9 @@
     if (m[1] && m[1] !== m[0]) html += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">開発元 ' + esc(m[1]) + '</div>';
     html += '<div class="msec"><h4>実績</h4><div class="taline"><span>' + esc(achLine) + '</span></div></div>';
     html += '<div class="msec"><h4>実績一覧</h4><button type="button" class="linkbtn" data-achlist="' + esc(t[0]) + '">実績一覧を表示</button><div class="achlist" data-achbox hidden></div></div>';
-    html += '<div data-ach-gallery-slot></div>';
+    // 実pid（ストア掲載）はセールモーダル同様に常時ギャラリーボタンを出す。
+    // 360/WP/GFWL・tid-等の合成IDはストア画像が無いので出さない。
+    if (isRealStorePid(t)) html += gallerySectionHtml(t[0]);
     html += '<div class="msec"><h4>リンク</h4><div class="links">' +
       (store ? '<a class="store" href="' + esc(store) + '" target="_blank" rel="noopener">ストアで見る</a>' : "") +
       '<a href="https://www.trueachievements.com/search-results?search=' + encodeURIComponent(en) + '" target="_blank" rel="noopener">TrueAchievements</a>' +
@@ -522,14 +589,6 @@
     mbody.innerHTML = html;
     mback.hidden = false;
     document.body.style.overflow = "hidden";
-    // ギャラリーは gallery.json にある場合だけ項目を出す。取得失敗でもモーダルは壊れない。
-    loadGalleryData().then(function (gal) {
-      var imgs = gal && gal[t[0]];
-      if (!imgs || !imgs.length || mback.hidden) return;
-      var slot = mbody.querySelector("[data-ach-gallery-slot]");
-      if (!slot) return;
-      slot.innerHTML = '<div class="msec"><h4>ギャラリー</h4><button type="button" class="linkbtn" data-gallery="' + esc(t[0]) + '">ギャラリーを表示</button><div class="galbox" data-galbox hidden></div></div>';
-    });
     return true;
   }
   function makerHtml(t) {
@@ -607,7 +666,7 @@
         if (mp && typeof window.openModal === "function") {
           try { window.openModal(mp); } catch (e) {}
           var mb = document.getElementById("mback");
-          if (mb && !mb.hidden) return;
+          if (mb && !mb.hidden) { patchModalGallery(); return; }
         }
         if (t) openOtherRich(t);
       });
