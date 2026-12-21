@@ -5,7 +5,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261220f";
+  var VER = "20261220a";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja", compact: false };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -68,17 +68,10 @@
     ".ach-group{font-weight:700;margin:14px 0 4px;color:var(--ink-2)}",
     ".ach-other{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}",
     ".ach-other[hidden]{display:none}",
-    "#achOtherModal{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:9998;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}",
-    "#achOtherModal .box{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:14px;max-width:430px;width:100%;max-height:86vh;overflow-y:auto;overflow-x:hidden;position:relative;box-shadow:var(--shadow);box-sizing:border-box;min-width:0}",
-    "#achOtherModal .box h3{font-size:15px;margin:0 30px 4px 0;line-height:1.4}",
-    "#achOtherModal .box .msec{margin-top:12px}",
-    "#achOtherModal .box .msec h4{font-size:12px;color:var(--ink-2);margin:0 0 5px}",
-    "#achOtherModal .galbox img{width:100%;border-radius:8px;display:block;margin-top:6px}",
+    "#achOtherModal{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:9998;display:flex;align-items:center;justify-content:center;padding:16px}",
+    "#achOtherModal .box{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:18px;max-width:420px;width:100%}",
     "#achOtherModal .ttl{font-weight:700;font-size:16px;margin-bottom:12px}",
-    "#achOtherModal .box .msec{min-width:0;max-width:100%}",
-    "#achOtherModal .box img{max-width:100%}",
-    "#achOtherModal .links{display:flex;gap:8px;flex-wrap:wrap;max-width:100%;box-sizing:border-box;min-width:0}",
-    "#achOtherModal .links a{box-sizing:border-box;max-width:100%;flex:0 1 auto;white-space:normal;overflow-wrap:anywhere}",
+    "#achOtherModal .links{display:flex;gap:8px;flex-wrap:wrap}",
     ".ach-maker{font-size:12.5px;color:var(--ink-2);margin:2px 0}",
     "#achItems.ach-poster{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}",
     "#achItems.ach-poster .ach-item{flex-direction:column;margin:0}",
@@ -119,9 +112,9 @@
 
   var titles = null;      // [pid,title,img,n,g,secret,platform,titleId,enTitle,achKey]
   var byPid = {};
-  var saleSet = {}, gpSet = {}, enTitle = {}, liveImg = {}, modalSet = {}, liveItem = {};
+  var saleSet = {}, gpSet = {}, enTitle = {}, liveImg = {}, modalSet = {};
   function collectLive() {
-    function scan(arr, set) { (arr || []).forEach(function (it) { if (it && it.id) { if (set) set[it.id] = 1; if (it.en) enTitle[it.id] = it.en; if (it.img && !liveImg[it.id]) liveImg[it.id] = it.img; if (!liveItem[it.id]) liveItem[it.id] = it; } }); }
+    function scan(arr, set) { (arr || []).forEach(function (it) { if (it && it.id) { if (set) set[it.id] = 1; if (it.en) enTitle[it.id] = it.en; if (it.img && !liveImg[it.id]) liveImg[it.id] = it.img; } }); }
     try { scan(window.ITEMS, saleSet); scan(window.ITEMS_PC, saleSet); scan(window.ITEMS_US, null); } catch (e) {}
     try { scan(window.ITEMS_GPCAT, gpSet); scan(window.ITEMS_GP, gpSet); } catch (e) {}
     // その他モーダル（index.html側 openModal / ALL_BY_ID）が開けるpid集合
@@ -129,15 +122,11 @@
   }
   var changes = null;     // {newTitles:[{pid,date}], added:[{pid,date,ach:[name...]}]}
   var meta = {};          // pid -> [publisher, developer, releaseDate]
-  var metaQueue = [];     // 発売前検知キュー（未解決・発売日不明）[{t,fs,n,g,pid,rel}]
-  var metaUnknown = [];   // 先行収録済みで発売日不明の pid 一覧（GRASS等）
   var metaLoaded = false;
   function loadMeta() {
     if (metaLoaded) return Promise.resolve();
-    return fetchJson("ach-meta.json?v=" + VER).then(function (d) {
-      meta = d.meta || {}; metaQueue = d.queue || []; metaUnknown = d.unknownRelease || [];
-      metaLoaded = true;
-    }).catch(function () { meta = {}; metaQueue = []; metaUnknown = []; metaLoaded = true; });
+    return fetchJson("ach-meta.json?v=" + VER).then(function (d) { meta = d.meta || {}; metaLoaded = true; })
+      .catch(function () { meta = {}; metaLoaded = true; });
   }
   function metaOf(t) { return meta[t[0]] || ["", "", ""]; }
   function titleOf(t) { return settings.lang === "en" ? (t[8] || enTitle[t[0]] || t[1]) : t[1]; }
@@ -150,7 +139,8 @@
   var listCache = {};
 
   function fetchJson(url) {
-    return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+    var root = location.pathname.replace(/(game-pass|achievements|news)\/?$/, "");
+    return fetch(root + url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
   }
   function loadIndex() {
     if (titles) return Promise.resolve();
@@ -358,12 +348,14 @@
     view.kind = "list"; view.pid = null; view.shown = 100;
     pushHash(); render();
   }
+  function appRootPath() { return location.pathname.replace(/(game-pass|achievements|news)\/?$/, ""); }
+  function isAchUrl() { return /\/achievements\/?$/.test(location.pathname) || (location.hash || "").indexOf("#ach") === 0; }
   function pushHash() {
     var h = "#ach";
     if (view.pid) h += "/t/" + encodeURIComponent(view.pid) + (view.hl >= 0 ? "/" + view.hl : "");
     else if (view.kind !== "list") h += "/" + view.kind;
     else if (view.q) h += "/s/" + view.mode + "/" + encodeURIComponent(view.q);
-    try { history.pushState(null, "", h); } catch (e) {}
+    try { history.pushState(null, "", appRootPath() + "achievements/" + h); } catch (e) {}
   }
   function badges(t) {
     var b = "";
@@ -403,18 +395,11 @@
     var mp = t._modalPid || (modalSet[t[0]] ? t[0] : "");
     // その他: モーダルデータがあれば index.html 側の全体ハンドラ [data-open] でその他ウィンドウを開く。
     // 無いタイトル（360/WP/GFWL・非掲載）は従来のリンク集（TAで検索）を開閉するフォールバック。
-    // カードには「実績を表示」ボタンを出す（2026-12-20孝太指示で復活。
-    // タイトル/画像クリックでも実績一覧が開く）。ボタン順は
-    // ピン留め／実績を表示／その他。発売日不明キューカード（pidなし）も
-    // 全カード3ボタンに統一し、遷移先で「実績リスト未取得（取得待ちキュー）」
-    // と分かる形にする（2026-12-20公開後検証NG1）。実績0件/未収集も同様。
+    // カードのみ中段に「実績を表示」（2026-12-17孝太指示。セールチェック側は「ストアで見る」のまま）。
     // 行形式（ピン・最近見た・実績一覧ヘッダ）は従来通りピン留め／その他のみ。
-    var showBtn = isCard
-      ? '<button type="button" class="ach-btn" data-ach-open="' + esc(t[0]) + '">実績を表示</button>'
-      : "";
     return '<div class="acts">' +
       '<button type="button" class="ach-btn" data-ach-pin="' + esc(t[0]) + '">' + (pinned ? "ピン留め解除" : "ピン留め") + '</button>' +
-      showBtn +
+      (isCard ? '<button type="button" class="ach-btn" data-ach-open="' + esc(t[0]) + '">実績を表示</button>' : '') +
       '<button type="button" class="ach-btn" data-other="' + esc(t[0]) + '"' + (mp ? ' data-open="' + esc(mp) + '"' : '') + '>その他</button>' +
       '</div>';
   }
@@ -439,151 +424,25 @@
       '<div class="ttl" data-ach-open="' + esc(t[0]) + '">' + esc(titleOf(t)) + '</div>' + badges(t) + (opts.noMaker ? "" : makerHtml(t)) +
       (extra ? '<div class="ach-extra">' + extra + '</div>' : "") + countsHtml(t) + actsHtml(t, true) + '</div>';
   }
-  // その他ウィンドウ（2026-12-20豊富化）: セール側 openModal と同じレイアウトで組み立てる。
-  // セール/GP掲載タイトルは従来通り index.html 側 openModal を使う（bindRows 参照）。
-  // 非掲載タイトル（発売前・セール外・360/WP/GFWL等）は ach-check-index / ach-meta /
-  // ライブ掲載データ（あれば価格・容量・評価・スコア）から同じ内容を出す。
-  function fmtYen(n) { return "¥" + Math.round(n).toLocaleString("ja-JP"); }
-  function fmtSizeMb(mb) {
-    var v = Number(mb); if (!v || v <= 0) return "";
-    if (v >= 1000) return "約" + (Math.round(v / 100) / 10).toLocaleString("ja-JP") + "GB";
-    return "約" + Math.round(v).toLocaleString("ja-JP") + "MB";
-  }
-  function fmtEndJst(iso) {
-    var d = new Date(iso); if (isNaN(d.getTime())) return "";
-    try {
-      var parts = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(d);
-      var g = {}; parts.forEach(function (p) { g[p.type] = p.value; });
-      return g.month + "/" + g.day + "（" + g.weekday + "） " + (g.hour === "24" ? "00" : g.hour) + ":" + g.minute + "まで";
-    } catch (e) { return ""; }
-  }
-  function otherWindowHtml(t) {
-    var it = liveItem[t[0]] || liveItem[t._modalPid] || null;
-    var en = t[8] || enTitle[t[0]] || (it && it.en) || t[1];
-    var isQueue = !!t._queue;
-    var realPid = t[0].indexOf("queue:") === 0 ? "" : t[0];
-    var store = (it && it.url) || (realPid ? "https://apps.microsoft.com/detail/" + realPid : "");
-    var img = t[2] || liveImg[t[0]] || (it && it.img) || "";
-    var m = metaOf(t);
-    var s = "";
-    if (img) s += '<a href="' + esc(store) + '" target="_blank" rel="noopener"><img class="mcover" src="' + esc(img) + '" alt=""></a>';
-    s += "<h3>" + esc(titleOf(t)) + "</h3>";
-    var sub = [];
-    if (m[0]) sub.push("メーカー " + esc(m[0]));
-    if (m[1] && m[1] !== m[0]) sub.push("開発元 " + esc(m[1]));
-    if (m[2]) sub.push("発売日 " + esc(m[2]));
-    else if (isQueue && t._queue.rel) sub.push("発売日 " + esc(t._queue.rel));
-    else if (isQueue || t._unknownRelease) sub.push("発売日不明");
-    if (isQueue && t._queue.fs) sub.push("検知 " + esc(t._queue.fs));
-    if (t[6] && t[6] !== "current") sub.push(esc({ "360": "Xbox 360", wp: "Windows Phone", gfwl: "GFWL" }[t[6]] || t[6]));
-    if (sub.length) s += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">' + sub.join(" ／ ") + "</div>";
-    if (it && it.pl && it.pl.length) {
-      s += '<div class="price-row"><span class="price" style="font-size:16px;">Game Pass 対象</span><a class="mstore" href="' + esc(store) + '" target="_blank" rel="noopener">ストアで見る</a></div>';
-    } else if (it && it.p != null) {
-      var usd = /\/en-US\//.test(it.url || "");
-      var price = usd ? "$" + Number(it.p).toFixed(2) : fmtYen(it.p);
-      var msrp = it.m > it.p ? '<span class="msrp">' + (usd ? "$" + Number(it.m).toFixed(2) : fmtYen(it.m)) + "</span>" : "";
-      s += '<div class="price-row"><span class="price">' + price + "</span>" + msrp + '<a class="mstore" href="' + esc(store) + '" target="_blank" rel="noopener">ストアで見る</a></div>';
-      if (it.end) { var fe = fmtEndJst(it.end); if (fe) s += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">' + fe + "</div>"; }
-    } else if (store) {
-      s += '<div class="price-row"><a class="mstore" href="' + esc(store) + '" target="_blank" rel="noopener">ストアで見る</a></div>';
-    }
-    if (it && it.sz) s += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">インストール容量 ' + fmtSizeMb(it.sz) + "</div>";
-    if (it && it.rt) s += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">ストア評価 ★ ' + Number(it.rt[0]).toFixed(1) + "（" + Number(it.rt[1]).toLocaleString("ja-JP") + "件）</div>";
-    // 実績セクション（セール側 taLine 相当）
-    var ach = isQueue
-      ? '<div class="taline"><span>実績リスト未取得</span>' +
-        (t._queue.n ? "<span>公表 " + t._queue.n + "件/" + Number(t._queue.g || 0).toLocaleString("ja-JP") + "G</span>" : "")
-      : '<div class="taline"><span>' + t[3] + "実績 " + Number(t[4]).toLocaleString("ja-JP") + "G</span>";
-    if (t[5]) ach += "<span>シークレット " + t[5] + "件</span>";
-    var addN = 0, ae = addonEntry(t);
-    if (ae && ae.kind === "confirmed" && ae.b < t[3]) addN = t[3] - ae.b;
-    var am = addedMap()[t[0]];
-    if (am && am.count > addN) addN = am.count;
-    if (addN) ach += "<span>追加実績 " + addN + "件</span>";
-    if (it && it.ac && it.ac[2] != null) ach += "<span>独自スコア " + Number(it.ac[2]).toLocaleString("ja-JP") + "</span>";
-    if (it && it.x && it.x[4] != null) ach += "<span>難易度 " + esc(it.x[4]) + "</span>";
-    if (it && it.hl && (it.hl[0] != null || it.hl[1] != null || it.hl[2] != null)) {
-      var hp = [];
-      if (it.hl[0] != null) hp.push("メイン " + it.hl[0] + "時間");
-      if (it.hl[1] != null) hp.push("メイン+サブ " + it.hl[1] + "時間");
-      if (it.hl[2] != null) hp.push("コンプ " + it.hl[2] + "時間");
-      if (hp.length) ach += "<span>コンプ時間(HowLongToBeat) " + hp.join(" / ") + "</span>";
-    }
-    ach += "</div>";
-    if (it && it.ac && it.ac[2] != null && it.ac[1] > 0) ach += '<div class="taline"><span>倍率 ' + String(parseFloat((it.ac[2] / it.ac[1]).toFixed(2))) + "</span></div>";
-    s += '<div class="msec"><h4>実績</h4>' + ach + "</div>";
-    if (realPid) s += '<div class="msec"><h4>実績一覧</h4><button type="button" class="linkbtn" data-ach-other-list="' + esc(t[0]) + '">実績一覧を表示</button> ' +
-      '<a href="#ach/t/' + encodeURIComponent(t[0]) + '" data-ach-other-goto="' + esc(t[0]) + '" style="font-size:13px;">XBOX実績チェックで開く</a>' +
-      '<div class="achlist" data-ach-other-box hidden></div></div>';
-    if (realPid) s += '<div class="msec"><h4>ギャラリー</h4><button type="button" class="linkbtn" data-ach-other-gallery="' + esc(t[0]) + '">ギャラリーを表示</button><div class="galbox" data-ach-other-galbox hidden></div></div>';
-    var q = encodeURIComponent(en);
-    s += '<div class="msec"><h4>リンク</h4><div class="links">' +
-      (store ? '<a class="store" href="' + esc(store) + '" target="_blank" rel="noopener">ストアで見る</a>' : "") +
-      '<a href="https://www.trueachievements.com/search-results?search=' + q + '" target="_blank" rel="noopener">TAで検索</a>' +
-      '<a href="' + (it && it.hl && it.hl[3] ? "https://howlongtobeat.com/game/" + it.hl[3] : "https://howlongtobeat.com/?q=" + q) + '" target="_blank" rel="noopener">HowLongToBeat</a>' +
-      '<a href="https://www.dekudeals.com/search?q=' + q + '" target="_blank" rel="noopener">Deku Deals</a>' +
-      '<a href="https://www.metacritic.com/search/' + q + '/" target="_blank" rel="noopener">Metacritic</a>' +
-      '<a href="https://open.spotify.com/search/' + encodeURIComponent(en + " soundtrack") + '" target="_blank" rel="noopener">Spotify</a>' +
-      "</div></div>";
-    return s;
-  }
   function openOtherFallback(t) {
     var old = document.getElementById("achOtherModal");
     if (old) old.remove();
     var m = document.createElement("div");
     m.id = "achOtherModal";
-    m.innerHTML = '<div class="box" role="dialog" aria-modal="true" aria-label="ゲーム詳細">' +
-      '<button type="button" class="mclose" data-ach-other-close aria-label="閉じる">×</button>' +
-      otherWindowHtml(t) + "</div>";
+    m.innerHTML = '<div class="box" role="dialog" aria-modal="true"><div class="ttl">' + esc(titleOf(t)) + '</div>' +
+      makerHtml(t) + countsHtml(t) +
+      '<div class="links">' + otherLinks(t) +
+      '<button type="button" class="ach-btn" data-ach-other-close>閉じる</button></div></div>';
     function close() { m.remove(); document.body.style.overflow = ""; }
     m.addEventListener("click", function (e) {
-      if (e.target === m || e.target.closest("[data-ach-other-close]")) { close(); return; }
-      var go = e.target.closest("[data-ach-other-goto]");
-      if (go) { e.preventDefault(); close(); openTitle(go.getAttribute("data-ach-other-goto"), -1); return; }
-      var lb = e.target.closest("[data-ach-other-list]");
-      if (lb) {
-        var box = lb.parentElement.querySelector("[data-ach-other-box]");
-        if (box.hidden) {
-          box.hidden = false;
-          box.innerHTML = '<div class="taline"><span>読み込み中…</span></div>';
-          fetchJson("ach/" + lb.getAttribute("data-ach-other-list") + ".json").then(function (j) {
-            var list = (j && j.list) || [];
-            if (!list.length) { box.innerHTML = '<div class="taline"><span>実績一覧は未収集です</span></div>'; return; }
-            var tot = list.reduce(function (a2, a) { return a2 + a[1]; }, 0);
-            box.innerHTML = '<div class="taline"><span>全' + list.length + "件 ・ 合計 " + tot.toLocaleString("ja-JP") + "G</span></div>" +
-              list.map(function (a) {
-                var icon = a[3] ? '<img class="achi" loading="lazy" alt="" src="' + esc(iconUrl(a[3], 128)) + '">' : "";
-                return '<div class="achrow">' + icon + '<span class="achg">' + a[1] + 'G</span><span class="achn">' + esc(a[0]) + (a[2] ? '<span class="achd">' + esc(a[2]) + "</span>" : "") + "</span></div>";
-              }).join("");
-          }).catch(function () { box.innerHTML = '<div class="taline"><span>実績一覧は未収集です</span></div>'; });
-        } else { box.hidden = true; }
-        return;
-      }
-      var gb = e.target.closest("[data-ach-other-gallery]");
-      if (gb) {
-        var gbox = gb.parentElement.querySelector("[data-ach-other-galbox]");
-        if (gbox.hidden) {
-          gbox.hidden = false;
-          gbox.innerHTML = '<div class="taline"><span>読み込み中…</span></div>';
-          fetchJson("gallery.json").then(function (g) {
-            var arr = (g && g[gb.getAttribute("data-ach-other-gallery")]) || [];
-            gbox.innerHTML = arr.length
-              ? arr.map(function (u) { return '<a href="' + esc(u) + '" target="_blank" rel="noopener"><img loading="lazy" src="' + esc(u) + '?w=1080" alt=""></a>'; }).join("")
-              : '<div class="taline"><span>ギャラリーはありません</span></div>';
-          }).catch(function () { gbox.innerHTML = '<div class="taline"><span>読み込めませんでした</span></div>'; });
-        } else { gbox.hidden = true; }
-      }
+      if (e.target === m || e.target.closest("[data-ach-other-close]")) close();
     });
     document.body.appendChild(m);
     document.body.style.overflow = "hidden";
   }
   function bindRows(body) {
     body.querySelectorAll("[data-ach-open]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        var pid = b.getAttribute("data-ach-open");
-        openTitle(pid, -1);
-      });
+      b.addEventListener("click", function () { openTitle(b.getAttribute("data-ach-open"), -1); });
     });
     body.querySelectorAll("[data-other]").forEach(function (b) {
       b.addEventListener("click", function (ev) {
@@ -705,56 +564,14 @@
       bindRows(body);
     });
   }
-  // 検知キュー行を byPid に実体化する（ストア新着表示と、queue: pid の
-  // 直接リンク/実績一覧画面の両方から使う）。表示可否の判定は呼び出し側。
-  function materializeQueue() {
-    metaQueue.forEach(function (q) {
-      var base = q.pid ? byPid[q.pid] : null;
-      var pid = q.pid || ("queue:" + norm(q.t).replace(/ /g, "-"));
-      var t = base || byPid[pid] || [pid, q.t, "", 0, 0, 0, "current", "", q.t, null];
-      if (!base && !byPid[pid]) { t._i = 1e9; byPid[pid] = t; }
-      if (!base || base[3] === 0) t._queue = q;
-    });
-  }
   function renderMetaList(body, kind) {
     var today = todayJst();
     var rows, head;
     if (kind === "upcoming") {
-      // ストア新着: ストア登録済みで発売前（予約/ウィッシュリスト状態）。実績未実装（0件）も表示。
-      // その後ろに発売日不明分（発売前検知キュー＋先行収録済みで発売日不明）を
-      // 「発売日不明」表記で並べる（2026-12-20孝太指示）。
-      // 発売日が登録されれば ach-meta の発売日で通常位置へ移り、キュー側は
-      // pid/タイトル一致で除外するので二重表示にならない。
+      // 新着ゲーム: ストア登録済みで発売前（予約/ウィッシュリスト状態）。実績未実装（0件）も表示
       rows = titles.filter(function (t) { var d = metaOf(t)[2]; return !t._dup && d && d > today; });
       rows.sort(function (a, b) { return metaOf(a)[2].localeCompare(metaOf(b)[2]); });
-      var datedPids = {}, datedTitles = {};
-      rows.forEach(function (t) {
-        delete t._unknownRelease; delete t._queue; // 発売日登録済みは通常カード
-        datedPids[t[0]] = 1;
-        datedTitles[norm(t[1])] = 1;
-        if (t[8]) datedTitles[norm(t[8])] = 1;
-      });
-      var unknownRows = [];
-      metaUnknown.forEach(function (pid) {
-        var t = byPid[pid];
-        if (!t || t._dup || datedPids[pid]) return;
-        if (metaOf(t)[2]) return; // 発売日登録済み（未来なら通常位置、過去なら対象外）
-        t._unknownRelease = true;
-        unknownRows.push(t);
-      });
-      metaQueue.forEach(function (q) {
-        if (q.pid && datedPids[q.pid]) return; // 発売日付き通常カードへ差し替え済み
-        if (datedTitles[norm(q.t)]) return;
-        var base = q.pid ? byPid[q.pid] : null;
-        if (base && base[3] > 0) return; // 実績収録済みは通常行のみ
-        var pid = q.pid || ("queue:" + norm(q.t).replace(/ /g, "-"));
-        var t = base || [pid, q.t, "", 0, 0, 0, "current", "", q.t, null];
-        if (!base) { t._i = 1e9 + unknownRows.length; byPid[pid] = t; }
-        t._queue = q;
-        unknownRows.push(t);
-      });
-      rows = rows.concat(unknownRows);
-      head = "ストア新着（発売予定・予約/ウィッシュリスト状態／発売日不明含む）";
+      head = "ストア新着（発売予定・予約/ウィッシュリスト状態）";
     } else if (kind === "released") {
       var from = new Date(Date.now() + 9 * 3600 * 1000 - 29 * 24 * 3600 * 1000).toISOString().slice(0, 10);
       rows = titles.filter(function (t) { var d = metaOf(t)[2]; return visibleTitle(t) && d && d >= from && d <= today; });
@@ -772,20 +589,9 @@
     var useCard = (kind === "upcoming" || kind === "released");
     var listHtml = rows.slice(0, view.shown).map(function (t) {
       var d = metaOf(t)[2];
-      var extra = "";
-      if (kind === "upcoming" && (t._queue || t._unknownRelease)) {
-        var rel = (t._queue && t._queue.rel) || "";
-        extra = '<div style="font-size:12px;color:var(--ink-2)">' +
-          (rel ? "発売日 " + esc(rel) + "（実績未取得）" : "発売日不明") +
-          (t._queue && t._queue.fs ? "／検知 " + esc(t._queue.fs) : "") + '</div>';
-      } else if (d) {
-        extra = '<div style="font-size:12px;color:var(--ink-2)">' +
-          (kind === "upcoming" ? "発売予定 " : "発売日 ") + esc(d) + '</div>';
-      }
-      var badgeDate = kind === "released" ? d
-        : (t._queue && t._queue.fs) ? t._queue.fs
-        : (d && (new Date(d) - Date.now()) < 5 * 86400000 ? new Date(Date.now() - 3600000).toISOString() : "");
-      return useCard ? cardHtml(t, extra, { badge: newBadgeHtml(badgeDate) }) : rowHtml(t, extra);
+      var extra = d ? '<div style="font-size:12px;color:var(--ink-2)">' +
+        (kind === "upcoming" ? "発売予定 " : "発売日 ") + esc(d) + '</div>' : "";
+      return useCard ? cardHtml(t, extra, { badge: newBadgeHtml(kind === "released" ? d : (d && (new Date(d) - Date.now()) < 5 * 86400000 ? new Date(Date.now() - 3600000).toISOString() : "")) }) : rowHtml(t, extra);
     }).join("");
     html += useCard ? '<div class="ach-cards">' + listHtml + '</div>' : listHtml;
     if (rows.length > view.shown) html += '<div style="text-align:center;margin:12px"><button type="button" class="ach-btn ach-big" id="achMore">もっと見る</button></div>';
@@ -875,33 +681,15 @@
     if (nx) nx.addEventListener("click", function () { step(1); });
   }
   function openTitle(pid, hl) {
-    if (view.kind !== "title") view.returnTo = { kind: view.kind, q: view.q, mode: view.mode, shown: view.shown };
     view.kind = "title"; view.pid = pid; view.hl = hl;
     var rec = lsGet(LS.recent, []).filter(function (x) { return x !== pid; });
     rec.unshift(pid); lsSet(LS.recent, rec.slice(0, 30));
     pushHash(); render();
   }
   function renderTitle(body) {
-    materializeQueue();
     var t = byPid[view.pid];
     if (t && t._rep && byPid[t._rep]) t = byPid[t._rep];
     if (!t) { body.innerHTML = '<div class="ach-empty">タイトルが見つかりませんでした。</div>'; return; }
-    if (t._queue && t[3] === 0) {
-      // 発売前検知キュー（pidなし含む）: 実績リスト未取得の専用表示。
-      var q = t._queue;
-      var info = [q.rel ? "発売日 " + esc(q.rel) : "発売日不明"];
-      if (q.fs) info.push("検知 " + esc(q.fs));
-      if (q.n) info.push("公表 " + q.n + "件/" + Number(q.g || 0).toLocaleString("ja-JP") + "G");
-      body.innerHTML = '<div class="ach-bar"><button type="button" class="ach-btn" id="achBack">← 一覧に戻る</button></div>' + rowHtml(t) +
-        '<div class="ach-empty">実績リスト未取得（取得待ちキュー）<br>' + info.join(" ／ ") + '</div>';
-      bindRows(body);
-      document.getElementById("achBack").addEventListener("click", function () {
-        var r = view.returnTo || { kind: "upcoming", q: "", mode: "title", shown: 100 };
-        view.kind = r.kind; view.q = r.q || ""; view.mode = r.mode || "title"; view.shown = r.shown || 100;
-        view.pid = null; view.hl = -1; pushHash(); render();
-      });
-      return;
-    }
     body.innerHTML = '<div class="ach-empty">実績一覧を読み込み中…</div>';
     Promise.all([loadList(t[0]), loadChanges(), loadAddon()]).then(function (r) {
       var list = r[0].list, enList = r[0].en;
@@ -918,11 +706,7 @@
         '<div id="achItems" class="' + (view.poster ? 'ach-poster' : '') + '"></div>';
       body.innerHTML = html;
       bindRows(body);
-      document.getElementById("achBack").addEventListener("click", function () {
-        var r = view.returnTo || { kind: "new", q: "", mode: "title", shown: 100 };
-        view.kind = r.kind; view.q = r.q || ""; view.mode = r.mode || "title"; view.shown = r.shown || 100;
-        view.pid = null; view.hl = -1; pushHash(); render();
-      });
+      document.getElementById("achBack").addEventListener("click", function () { view.kind = "list"; view.pid = null; view.hl = -1; pushHash(); render(); });
       document.getElementById("achLang2").addEventListener("click", toggleLang);
       document.getElementById("achPoster").addEventListener("click", function () { view.poster = !view.poster; render(); });
       function draw() {
@@ -967,8 +751,7 @@
             '<a target="_blank" rel="noopener" href="https://www.trueachievements.com/search-results?search=' + taNameQ + '">TAで検索</a>' +
             '<a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=' + taQ + '">Youtubeで検索</a></div></div></div>';
         });
-        document.getElementById("achItems").innerHTML = out ||
-          '<div class="ach-empty">' + (list.length ? "表示できる実績がありません。" : "実績なし／未収集です。") + '</div>';
+        document.getElementById("achItems").innerHTML = out || '<div class="ach-empty">表示できる実績がありません。</div>';
         var scope = document.getElementById("achItems");
         bindArt(scope, list, titleOf(t));
         scope.querySelectorAll("[data-unblur]").forEach(function (el) {
@@ -1014,7 +797,7 @@
     tabBtn.classList.add("on"); tabBtn.setAttribute("aria-selected", "true");
     var h1 = document.querySelector("header.hero h1");
     if (h1) h1.innerHTML = '<span class="xbox">XBOX</span>実績チェック';
-    document.title = "XBOX実績チェック";
+    document.title = "XBOX実績チェック | 実績一覧・新着実績・追加実績";
     var np = document.getElementById("newsPanel"); if (np) np.hidden = true;
     panel.hidden = false;
     render();
@@ -1029,9 +812,9 @@
     if (h1 && h1.textContent.indexOf("実績チェック") >= 0) {
       // 戻る/進む・タブクリック後のURLに合わせて見出しを戻す
       var hh = location.hash || "";
-      if (hh === "#gp") { h1.innerHTML = '<span class="xbox">XBOX</span> Game Pass チェック'; document.title = "XBOX Game Pass チェック"; }
-      else if (hh === "#news") { h1.innerHTML = '<span class="xbox">XBOX</span> ニュースチェック'; document.title = "XBOXニュースチェック"; }
-      else { h1.innerHTML = '<span class="xbox">XBOX</span>セールチェック'; document.title = "XBOXセールチェック"; }
+      if (/\/game-pass\/?$/.test(location.pathname) || hh === "#gp") { h1.innerHTML = '<span class="xbox">XBOX</span> Game Pass チェック'; document.title = "XBOX Game Pass チェック | 収録タイトル・追加・終了予定"; }
+      else if (/\/news\/?$/.test(location.pathname) || hh === "#news") { h1.innerHTML = '<span class="xbox">XBOX</span> ニュースチェック'; document.title = "XBOXニュースチェック | Xbox最新情報・実績情報・発売情報"; }
+      else { h1.innerHTML = '<span class="xbox">XBOX</span>セールチェック'; document.title = "XBOXセールチェック | Xboxセール・Game Pass・実績・ニュース"; }
     }
   }
   tabBtn.addEventListener("click", function () { pushHash(); activate(); });
@@ -1041,7 +824,7 @@
   });
   function fromHash() {
     var h = location.hash || "";
-    if (h.indexOf("#ach") !== 0) { deactivate(); return; }
+    if (!isAchUrl()) { deactivate(); return; }
     var parts = h.split("/");
     view = { kind: "new", q: "", mode: "title", shown: 100, pid: null, hl: -1, poster: true, maker: "", dev: "" };
     if (parts[1] === "t" && parts[2]) { view.kind = "title"; view.pid = decodeURIComponent(parts[2]); view.hl = parts[3] ? parseInt(parts[3], 10) : -1; }
@@ -1061,13 +844,14 @@
       a.className = "linkbtn";
       a.style.marginLeft = "8px";
       a.textContent = "XBOX実績チェックで開く";
-      a.href = "#ach/t/" + encodeURIComponent(btn.getAttribute("data-achlist"));
+      a.href = appRootPath() + "achievements/#ach/t/" + encodeURIComponent(btn.getAttribute("data-achlist"));
       btn.parentNode.insertBefore(a, btn.nextSibling);
     }).observe(mbodyEl, { childList: true });
   }
   window.addEventListener("hashchange", function () {
-    if ((location.hash || "").indexOf("#ach") === 0 && !document.body.classList.contains("mode-ach")) fromHash();
+    if (isAchUrl() && !document.body.classList.contains("mode-ach")) fromHash();
+    else if (!isAchUrl()) deactivate();
   });
   window.addEventListener("popstate", fromHash);
-  if ((location.hash || "").indexOf("#ach") === 0) fromHash();
+  if (isAchUrl()) fromHash();
 })();
