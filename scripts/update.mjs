@@ -932,11 +932,274 @@ function embedTrailerItems(html, trailers) {
   }
 }
 
+// SEO基盤＋タブ別URL（2026-12-21孝太指示「見た目そのままでタブ別URLも追加して」）。
+// 閲覧者の見た目・操作は変えず、検索結果・SNS共有・クローラー向けメタ情報と
+// タブごとのURLだけを追加する。画面へSEO説明文は出さない。
+// タブ別ページは8MB級index.htmlを複製せず、固有SEO headを持つ軽量シェルが
+// 最新のroot index.htmlを読み込んで同じアプリを表示する方式。毎時ニュース更新で
+// 4コピー分の巨大diffを作らないため。シェルとsitemapは毎回冪等に再生成する。
+const SEO_SITE_URL = 'https://dabudora360.github.io/xbox-sale-info/';
+const SEO_PAGES = {
+  sale: {
+    path: '',
+    name: 'XBOXセールチェック',
+    title: 'XBOXセールチェック | Xboxセール・Game Pass・実績・ニュース',
+    description: 'Xboxのセール価格・過去最安・Game Pass収録タイトル・実績一覧・最新ニュースをまとめて確認できる非公式チェックサイト。日本ストアとUSストア、PCゲームにも対応。',
+  },
+  gpcat: {
+    path: 'game-pass/',
+    name: 'XBOX Game Pass チェック',
+    title: 'XBOX Game Pass チェック | 収録タイトル・追加・終了予定',
+    description: 'Xbox Game Passの収録タイトルをEssential・Premium・Ultimate、コンソール・PC別に確認できる非公式チェックサイト。EA PlayとUbisoft+ Premiumにも対応。',
+  },
+  ach: {
+    path: 'achievements/',
+    name: 'XBOX実績チェック',
+    title: 'XBOX実績チェック | 実績一覧・新着実績・追加実績',
+    description: 'Xbox・Xbox 360・Windows Phone・Games for Windows LIVEの実績一覧、新着実績、追加実績、解除率を検索できる非公式チェックサイト。',
+  },
+  news: {
+    path: 'news/',
+    name: 'XBOXニュースチェック',
+    title: 'XBOXニュースチェック | Xbox最新情報・実績情報・発売情報',
+    description: 'Xboxの最新ニュース、実績情報、Game Pass情報、発売情報をまとめて確認できる非公式チェックサイト。',
+  },
+};
+
+function seoHeadBlock(pageKey) {
+  const page = SEO_PAGES[pageKey] || SEO_PAGES.sale;
+  const url = SEO_SITE_URL + page.path;
+  const image = SEO_SITE_URL + 'og.png';
+  const favicon = (page.path ? '../' : '') + 'favicon.svg';
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        '@id': SEO_SITE_URL + '#website',
+        url: SEO_SITE_URL,
+        name: 'XBOXセールチェック',
+        inLanguage: 'ja',
+      },
+      {
+        '@type': 'WebPage',
+        '@id': url + '#webpage',
+        url,
+        name: page.title,
+        description: page.description,
+        inLanguage: 'ja',
+        isPartOf: { '@id': SEO_SITE_URL + '#website' },
+      },
+      {
+        '@type': 'WebApplication',
+        '@id': url + '#app',
+        url,
+        name: page.name,
+        description: page.description,
+        applicationCategory: 'UtilitiesApplication',
+        operatingSystem: 'Web',
+        inLanguage: 'ja',
+        isAccessibleForFree: true,
+      },
+    ],
+  };
+  return [
+    '<!-- seo-base:start -->',
+    `<meta name="description" content="${page.description}" />`,
+    '<meta name="robots" content="index,follow,max-image-preview:large" />',
+    '<meta name="theme-color" content="#107c10" />',
+    `<link rel="canonical" href="${url}" />`,
+    `<link rel="icon" href="${favicon}" type="image/svg+xml" />`,
+    '<meta property="og:type" content="website" />',
+    '<meta property="og:locale" content="ja_JP" />',
+    '<meta property="og:site_name" content="XBOXセールチェック" />',
+    `<meta property="og:title" content="${page.title}" />`,
+    `<meta property="og:description" content="${page.description}" />`,
+    `<meta property="og:url" content="${url}" />`,
+    `<meta property="og:image" content="${image}" />`,
+    '<meta property="og:image:width" content="1200" />',
+    '<meta property="og:image:height" content="630" />',
+    `<meta property="og:image:alt" content="${page.name}" />`,
+    '<meta name="twitter:card" content="summary_large_image" />',
+    `<meta name="twitter:title" content="${page.title}" />`,
+    `<meta name="twitter:description" content="${page.description}" />`,
+    `<meta name="twitter:image" content="${image}" />`,
+    `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>`,
+    '<!-- seo-base:end -->',
+  ].join('\n    ');
+}
+
+function ensureSeoHead(html, pageKey = 'sale') {
+  const page = SEO_PAGES[pageKey] || SEO_PAGES.sale;
+  let out = html.replace(/\s*<!-- seo-base:start -->[\s\S]*?<!-- seo-base:end -->/, '');
+  out = out.replace(/<title>[\s\S]*?<\/title>/, `<title>${page.title}</title>`);
+  out = out.replace(/<link rel="icon" href="data:," \/>\s*/, '');
+  const block = seoHeadBlock(pageKey);
+  if (out.includes('</title>')) return out.replace('</title>', `</title>\n    ${block}`);
+  return out.replace('</head>', `    ${block}\n  </head>`);
+}
+
+// root index.htmlのタブ切替をハッシュ方式からパス方式へ移行する。
+// 既存 #gp / #news / #ach/... は互換として読み取り、表示後に該当パスへ置き換える。
+function ensureTabRouting(html) {
+  if (html.includes('function tabPathFor(m)')) return html;
+  let out = html;
+  const replacements = [
+    [
+      `      // タブとURLハッシュの同期 (2026-12-20): セール=なし / GP=#gp / ニュース=#news / 実績=#ach/...(ach-check.js側)
+      function tabHashFor(m) { return m === "gpcat" ? "#gp" : m === "news" ? "#news" : ""; }`,
+      `      // タブとURLの同期 (2026-12-21): セール=/ / GP=/game-pass/ / 実績=/achievements/ / ニュース=/news/
+      // 既存 #gp / #news / #ach/... も互換として受け付ける。
+      function appRootPath() { return location.pathname.replace(/(game-pass|achievements|news)\\/?$/, ""); }
+      function tabPathFor(m) { return appRootPath() + (m === "gpcat" ? "game-pass/" : m === "news" ? "news/" : ""); }
+      function tabModeFromUrl() {
+        var h = location.hash || "";
+        if (h.indexOf("#ach") === 0) return "ach";
+        if (/\\/game-pass\\/?$/.test(location.pathname) || h === "#gp") return "gpcat";
+        if (/\\/news\\/?$/.test(location.pathname) || h === "#news") return "news";
+        if (/\\/achievements\\/?$/.test(location.pathname)) return "ach";
+        return "sale";
+      }`,
+    ],
+    [
+      `      function syncTabHash(m, replace) {
+        var h = tabHashFor(m);
+        if ((location.hash || "") === h) return;
+        try { history[replace ? "replaceState" : "pushState"](null, "", h || location.pathname + location.search); } catch (e) {}
+      }`,
+      `      function syncTabHash(m, urlMode) {
+        if (urlMode === true) return; // URLから適用中（戻る/進む・直接アクセス）
+        var target = tabPathFor(m);
+        if (location.pathname === target && !location.hash) return;
+        try { history[urlMode === "replace" ? "replaceState" : "pushState"](null, "", target); } catch (e) {}
+      }`,
+    ],
+    [
+      '        syncTabHash(m, urlMode === "replace");',
+      '        syncTabHash(m, urlMode);',
+    ],
+    [
+      '        document.title = news ? "XBOXニュースチェック" : gp ? "XBOX Game Pass チェック" : "XBOXセールチェック";',
+      '        document.title = news ? "XBOXニュースチェック | Xbox最新情報・実績情報・発売情報" : gp ? "XBOX Game Pass チェック | 収録タイトル・追加・終了予定" : "XBOXセールチェック | Xboxセール・Game Pass・実績・ニュース";',
+    ],
+    [
+      `      function applyTabHash() {
+        var h = location.hash || "";
+        if (h.indexOf("#ach") === 0) return; // 実績チェック側が処理
+        var m = h === "#gp" ? "gpcat" : h === "#news" ? "news" : "sale";
+        if (state.mode !== m) setMode(m, true); else markTab(m);
+      }`,
+      `      function applyTabHash() {
+        var m = tabModeFromUrl();
+        if (m === "ach") return; // 実績チェック側が処理
+        if (state.mode !== m || document.body.classList.contains("mode-ach")) setMode(m, true); else markTab(m);
+        if (location.hash === "#gp" || location.hash === "#news") syncTabHash(m, "replace");
+      }`,
+    ],
+    [
+      '      (function () { var h = location.hash || ""; if (h.indexOf("#ach") === 0) return; if (h === "#gp") { setMode("gpcat", true); return; } if (h === "#news") { setMode("news", true); return; } var m = null; try { m = localStorage.getItem("xbox-sale-mode"); } catch (e) {} if (m === "gpcat" || m === "news") setMode(m, "replace"); })();',
+      '      (function () { var m = tabModeFromUrl(); if (m === "ach") return; if (m === "gpcat" || m === "news") { setMode(m, true); if (location.hash) syncTabHash(m, "replace"); return; } var saved = null; try { saved = localStorage.getItem("xbox-sale-mode"); } catch (e) {} if (saved === "gpcat" || saved === "news") setMode(saved, "replace"); })();',
+    ],
+  ];
+  replacements.push(
+    ['fetch("ach/" + id + ".json")', 'fetch(appRootPath() + "ach/" + id + ".json")'],
+    ['fetch("gallery.json")', 'fetch(appRootPath() + "gallery.json")'],
+    ['fetch("bundles.json")', 'fetch(appRootPath() + "bundles.json")'],
+    ['fetch("ach-recent.json?v="', 'fetch(appRootPath() + "ach-recent.json?v="'],
+  );
+  let missing = 0;
+  for (const [from, to] of replacements) {
+    if (!out.includes(from)) { missing++; continue; }
+    out = out.replace(from, to);
+  }
+  if (missing) console.log(`タブ別URLパッチ: 置換できない箇所が${missing}件あります（index.html側の形式変更を確認）`);
+  return out;
+}
+
+function tabShellHtml(pageKey) {
+  const page = SEO_PAGES[pageKey];
+  return `<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <base href="../" />
+    <title>${page.title}</title>
+    ${seoHeadBlock(pageKey)}
+    <style>
+      html { background: #f4f5f3; }
+      @media (prefers-color-scheme: dark) { html { background: #10130e; } }
+    </style>
+  </head>
+  <body>
+    <script>
+      // 軽量シェル: 固有SEO headを保ったまま、最新rootアプリを同じ画面として読み込む。
+      (function () {
+        function fail() {
+          document.body.innerHTML = '<p style="font-family:sans-serif;padding:24px">読み込みに失敗しました。<a href="../">トップへ戻る</a></p>';
+        }
+        fetch(new URL('../index.html', location.href), { cache: 'no-cache' }).then(function (r) {
+          if (!r.ok) throw new Error(r.status);
+          return r.text();
+        }).then(function (html) {
+          var doc = new DOMParser().parseFromString(html, 'text/html');
+          doc.querySelectorAll('head style').forEach(function (style) {
+            document.head.appendChild(document.importNode(style, true));
+          });
+          var scripts = Array.prototype.slice.call(doc.querySelectorAll('body script'));
+          scripts.forEach(function (script) { script.remove(); });
+          document.body.className = doc.body.className;
+          document.body.innerHTML = doc.body.innerHTML;
+          var chain = Promise.resolve();
+          scripts.forEach(function (old) {
+            chain = chain.then(function () {
+              return new Promise(function (resolve, reject) {
+                var script = document.createElement('script');
+                Array.prototype.forEach.call(old.attributes, function (attr) {
+                  if (attr.name !== 'src') script.setAttribute(attr.name, attr.value);
+                });
+                if (old.getAttribute('src')) {
+                  script.src = old.getAttribute('src');
+                  script.onload = resolve;
+                  script.onerror = reject;
+                  document.body.appendChild(script);
+                } else {
+                  script.textContent = old.textContent;
+                  document.body.appendChild(script);
+                  resolve();
+                }
+              });
+            });
+          });
+          return chain;
+        }).catch(fail);
+      })();
+    </script>
+  </body>
+</html>
+`;
+}
+
+function ensureTabShells() {
+  for (const key of ['gpcat', 'ach', 'news']) {
+    const dir = join(ROOT, SEO_PAGES[key].path);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'index.html'), tabShellHtml(key));
+  }
+  const urls = Object.values(SEO_PAGES).map((page) =>
+    `  <url>\n    <loc>${SEO_SITE_URL}${page.path}</loc>\n    <changefreq>daily</changefreq>\n    <priority>${page.path ? '0.9' : '1.0'}</priority>\n  </url>`);
+  writeFileSync(join(ROOT, 'sitemap.xml'),
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`);
+  writeFileSync(join(ROOT, 'robots.txt'),
+    `User-agent: *\nAllow: /\n\nSitemap: ${SEO_SITE_URL}sitemap.xml\n`);
+}
 async function main() {
-  let html = readFileSync(INDEX, 'utf8');
+  ensureTabShells();
+  let html = ensureTabRouting(ensureSeoHead(readFileSync(INDEX, 'utf8')));
   // XBOX実績チェックタブ（2026-12-17前倒し公開）
-  if (!html.includes('ach-check.js')) html = html.replace('</body>', '<script src="ach-check.js?v=20261218a"></script>\n  </body>');
-  html = html.replace(/ach-check\.js\?v=[0-9a-zA-Z]+/, 'ach-check.js?v=20261218a');
+  if (!html.includes('ach-check.js')) html = html.replace('</body>', '<script src="/xbox-sale-info/ach-check.js?v=20261221a"></script>\n  </body>');
+  html = html.replace(/src="(?:\.\/)?ach-check\.js\?v=[0-9a-zA-Z]+"/, 'src="/xbox-sale-info/ach-check.js?v=20261221a"');
   const itemsSpan = extractArray(html, 'var ITEMS =');
   const oldItems = JSON.parse(itemsSpan.text);
   let oldUsItems = [];
