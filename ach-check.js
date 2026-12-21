@@ -5,7 +5,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261221g";
+  var VER = "20261221h";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -647,7 +647,7 @@
     if (view.mode === "ach" && view.q) return renderAchSearch(body);
     var rows = filtered();
     var pg = pageSlice(rows);
-    var html = '<p style="color:var(--ink-2);font-size:13px">' + rows.length.toLocaleString() + '件ヒット（全' + (view.total || titles.length).toLocaleString() + 'タイトル）／' + rangeText(rows.length, pg) + '</p>';
+    var html = '<p style="color:var(--ink-2);font-size:13px">' + rows.length.toLocaleString() + '件ヒット／' + rangeText(rows.length, pg) + '</p>';
     if (!rows.length) html += '<div class="ach-empty">条件に合うタイトルがありませんでした。</div>';
     if (rows.length) html += '<div class="ach-cards">' + pg.rows.map(function (t) { return cardHtml(t, ""); }).join("") + '</div>';
     html += pagerHtml(pg);
@@ -898,7 +898,7 @@
     var rows = archiveRows();
     var pg = pageSlice(rows);
     var today = todayJst();
-    var html = '<p style="color:var(--ink-2);font-size:13px">' + rows.length.toLocaleString() + '件（全' + (view.total || titles.length).toLocaleString() + 'タイトル中）／' + rangeText(rows.length, pg) + '</p>';
+    var html = '<p style="color:var(--ink-2);font-size:13px">' + rangeText(rows.length, pg) + '</p>';
     if (!rows.length) html += '<div class="ach-empty">条件に合うタイトルがありませんでした。</div>';
     if (rows.length) {
       html += '<div class="ach-cards">' + pg.rows.map(function (t) {
