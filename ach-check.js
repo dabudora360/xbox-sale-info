@@ -5,7 +5,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261221e";
+  var VER = "20261221g";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -143,7 +143,7 @@
   }
   function toggleLang() { settings.lang = settings.lang === "en" ? "ja" : "en"; saveSettings(); panel.innerHTML = ""; render(); }
   function todayJst() { return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10); }
-  function defaultArchive() { return { q: "", letter: "all", kana: "all", platform: "all", year: "all", filter: "all" }; }
+  function defaultArchive() { return { q: "", letter: "all", kana: "all", platform: "all", filter: "all" }; }
   var PAGE_SIZE = 100;
   var view = { kind: "new", q: "", mode: "title", page: 1, pid: null, hl: -1, poster: true, maker: "", dev: "", archive: defaultArchive(), backKind: "", back: null };
   var listCache = {};
@@ -327,20 +327,25 @@
       '<option value="hide">隠す</option><option value="blur">ぼかしてタップで開く</option><option value="show">表示</option></select></label>' +
       '<span class="sp"></span>' +
       '<button type="button" class="ach-btn" data-act="gacha">実績10連ガチャ</button></div>' +
+      // アーカイブ表示中は上部の検索窓一式を出さない（アーカイブ内のキーワード欄で足りるため）
+      (view.kind === "archive" && !view.pid ? "" :
       '<div class="ach-search">' +
       '<select id="achMode"><option value="title">タイトル検索</option><option value="ach">実績名検索</option></select>' +
       '<input type="search" id="achQ" placeholder="タイトルを入力" autocomplete="off" value="' + esc(view.q) + '">' +
       '<button type="button" class="ach-btn ach-big" data-act="search">検索</button>' +
-      '<button type="button" class="ach-btn" data-act="top">トップ</button></div>' +
+      '<button type="button" class="ach-btn" data-act="top">トップ</button></div>') +
       '</div><div id="achBody"></div>' +
       '<div class="ach-foot">非公式ファンサイトです。XboxはMicrosoftの商標です。実績データ出典: Xbox Live API（取得時点のスナップショット）。' +
       (view.updated ? 'データ更新日: ' + esc(view.updated) : '') + '</div>';
   }
   function bindHeader() {
     document.getElementById("achSecret").value = settings.secret;
-    document.getElementById("achMode").value = view.mode;
+    var modeEl = document.getElementById("achMode"), qEl = document.getElementById("achQ");
+    if (modeEl) modeEl.value = view.mode;
     document.getElementById("achSecret").addEventListener("change", function (e) { settings.secret = e.target.value; saveSettings(); render(); });
-    document.getElementById("achQ").addEventListener("keydown", function (e) { if (e.key === "Enter") doSearch(); });
+    if (qEl) qEl.addEventListener("keydown", function (e) { if (e.key === "Enter") doSearch(); });
+    if (qEl) qEl.addEventListener("input", function (e) { view.q = e.target.value; });
+    if (modeEl) modeEl.addEventListener("change", function (e) { view.mode = e.target.value; });
     panel.querySelectorAll("[data-act]").forEach(function (b) {
       b.addEventListener("click", function () {
         var a = b.getAttribute("data-act");
@@ -364,7 +369,6 @@
     if (a.letter && a.letter !== "all") params.push("letter=" + encodeURIComponent(a.letter));
     if (a.letter === "ja" && a.kana && a.kana !== "all") params.push("kana=" + encodeURIComponent(a.kana));
     if (a.platform && a.platform !== "all") params.push("platform=" + encodeURIComponent(a.platform));
-    if (a.year && a.year !== "all") params.push("year=" + encodeURIComponent(a.year));
     if (a.filter && a.filter !== "all") params.push("filter=" + encodeURIComponent(a.filter));
     if (view.page > 1) params.push("page=" + view.page);
     return "#ach/archive" + (params.length ? "?" + params.join("&") : "");
@@ -802,9 +806,6 @@
       if (a.letter && a.letter !== "all" && archiveLetter(t) !== a.letter) return false;
       if (a.letter === "ja" && a.kana && a.kana !== "all" && archiveKanaRow(t) !== a.kana) return false;
       if (a.platform !== "all" && t[6] !== a.platform) return false;
-      var release = metaOf(t)[2] || "";
-      if (a.year === "unknown") { if (release) return false; }
-      else if (a.year !== "all" && release.slice(0, 4) !== a.year) return false;
       if (a.filter === "sale" && !saleSet[t[0]]) return false;
       if (a.filter === "gp" && !gpSet[t[0]]) return false;
       if (a.filter === "added" && archiveAddedCount(t, amap) <= 0) return false;
@@ -815,25 +816,26 @@
       }
       return true;
     });
-    // 並び替えUIは付けず、アルファベット順（タイトル順）固定（2026-12-21指示）
+    // 並び替えUIは付けず、発売日新しい順固定（2026-12-21指示）。
+    // 発売済み（新しい順）→ 発売予定（近い順）→ 発売日不明。同日はタイトル順。
+    var today = todayJst();
+    function relGroup(t) {
+      var d = metaOf(t)[2] || "";
+      if (!d) return 2; // 発売日不明は最後
+      return d > today ? 1 : 0; // 発売予定は発売済みの後ろ
+    }
     rows.sort(function (x, y) {
+      var gx = relGroup(x), gy = relGroup(y);
+      if (gx !== gy) return gx - gy;
+      var dx = metaOf(x)[2] || "", dy = metaOf(y)[2] || "";
+      if (dx !== dy) return gx === 1 ? (dx < dy ? -1 : 1) : (dx > dy ? -1 : 1);
       return titleOf(x).localeCompare(titleOf(y), "ja", { numeric: true, sensitivity: "base" }) || x._i - y._i;
     });
     return rows;
   }
-  function archiveYears() {
-    var years = {};
-    titles.forEach(function (t) {
-      if (!visibleTitle(t)) return;
-      var d = metaOf(t)[2] || "";
-      if (/^\d{4}-/.test(d)) years[d.slice(0, 4)] = 1;
-    });
-    return Object.keys(years).sort().reverse();
-  }
   function renderArchive(body) {
     var a = view.archive || (view.archive = defaultArchive());
     function opt(v, label, cur) { return '<option value="' + esc(v) + '"' + (String(cur) === String(v) ? " selected" : "") + '>' + esc(label) + '</option>'; }
-    var yearOpts = opt("all", "すべて", a.year) + archiveYears().map(function (y) { return opt(y, y + "年", a.year); }).join("") + opt("unknown", "発売日不明", a.year);
     body.innerHTML =
       '<p style="color:var(--ink-2);font-size:13px;margin:10px 0 0">実績アーカイブ：全実績タイトルから探せます</p>' +
       '<div class="ach-archive-tools">' +
@@ -841,7 +843,6 @@
       '<label>プラットフォーム<select id="achArchivePlatform">' +
         opt("all", "すべて", a.platform) + opt("current", "現行機", a.platform) + opt("360", "Xbox 360", a.platform) +
         opt("wp", "Windows Phone", a.platform) + opt("gfwl", "GFWL", a.platform) + '</select></label>' +
-      '<label>発売年<select id="achArchiveYear">' + yearOpts + '</select></label>' +
       '<label>絞り込み<select id="achArchiveFilter">' +
         opt("all", "すべて", a.filter) + opt("sale", "セール中", a.filter) + opt("gp", "Game Pass", a.filter) + opt("added", "追加実績あり", a.filter) + '</select></label>' +
       '<button type="button" class="ach-btn" id="achArchiveReset">リセット</button>' +
@@ -867,7 +868,6 @@
     }
     document.getElementById("achArchiveQ").addEventListener("input", function (e) { a.q = e.target.value.trim(); changed(); });
     document.getElementById("achArchivePlatform").addEventListener("change", function (e) { a.platform = e.target.value; changed(); });
-    document.getElementById("achArchiveYear").addEventListener("change", function (e) { a.year = e.target.value; changed(); });
     document.getElementById("achArchiveFilter").addEventListener("change", function (e) { a.filter = e.target.value; changed(); });
     body.querySelectorAll("[data-archive-letter]").forEach(function (b) {
       b.addEventListener("click", function () {
@@ -1135,7 +1135,8 @@
     }).catch(function () { body.innerHTML = retryHtml(); bindRetry(body); });
   }
   function render() {
-    if (!panel.querySelector("#achBody")) { panel.innerHTML = headerHtml(); bindHeader(); }
+    var wantSearch = !(view.kind === "archive" && !view.pid);
+    if (!panel.querySelector("#achBody") || wantSearch !== !!panel.querySelector(".ach-search")) { panel.innerHTML = headerHtml(); bindHeader(); }
     var body = document.getElementById("achBody");
     body.innerHTML = '<div class="ach-empty">読み込み中…</div>';
     panel.querySelectorAll("[data-act]").forEach(function (b) {
@@ -1217,7 +1218,7 @@
         view.archive.letter = "other";
       }
       if (["all", "current", "360", "wp", "gfwl"].indexOf(params.platform) >= 0) view.archive.platform = params.platform;
-      if (params.year === "all" || params.year === "unknown" || /^\d{4}$/.test(params.year || "")) view.archive.year = params.year;
+      // old URL compat: year= is ignored (release-year filter removed).
       if (["all", "sale", "gp", "added"].indexOf(params.filter) >= 0) view.archive.filter = params.filter;
       if (/^\d+$/.test(params.page || "")) view.page = Math.max(1, parseInt(params.page, 10));
     }
