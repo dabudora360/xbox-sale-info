@@ -42,7 +42,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          for f in index.html price-history.json gp-history.json gallery.json bundles.json catalog-universe.json addon-universe.json; do
+          for f in index.html game-pass/index.html achievements/index.html news/index.html sitemap.xml robots.txt price-history.json gp-history.json gallery.json bundles.json catalog-universe.json addon-universe.json; do
             if [ -f "$f" ]; then git add "$f"; fi
           done
           # ach/ 分割ファイルと ach-index.json はトップアップ／分割ワークフローが公開する（ここでは触らない）

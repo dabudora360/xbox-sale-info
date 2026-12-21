@@ -40,7 +40,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
           for i in 1 2 3; do
-            git add index.html
+            git add index.html game-pass/index.html achievements/index.html news/index.html sitemap.xml robots.txt
             if git diff --cached --quiet; then
               echo '変更なし'
               exit 0
