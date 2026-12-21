@@ -1198,8 +1198,8 @@ async function main() {
   ensureTabShells();
   let html = ensureTabRouting(ensureSeoHead(readFileSync(INDEX, 'utf8')));
   // XBOX実績チェックタブ（2026-12-17前倒し公開）
-  if (!html.includes('ach-check.js')) html = html.replace('</body>', '<script src="/xbox-sale-info/ach-check.js?v=20261221h"></script>\n  </body>');
-  html = html.replace(/src="(?:\.\/|\/xbox-sale-info\/)?ach-check\.js\?v=[0-9a-zA-Z]+"/, 'src="/xbox-sale-info/ach-check.js?v=20261221h"');
+  if (!html.includes('ach-check.js')) html = html.replace('</body>', '<script src="/xbox-sale-info/ach-check.js?v=20261221i"></script>\n  </body>');
+  html = html.replace(/src="(?:\.\/|\/xbox-sale-info\/)?ach-check\.js\?v=[0-9a-zA-Z]+"/, 'src="/xbox-sale-info/ach-check.js?v=20261221i"');
   const itemsSpan = extractArray(html, 'var ITEMS =');
   const oldItems = JSON.parse(itemsSpan.text);
   let oldUsItems = [];
