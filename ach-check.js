@@ -5,7 +5,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261220a";
+  var VER = "20261221b";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja", compact: false };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -68,10 +68,6 @@
     ".ach-group{font-weight:700;margin:14px 0 4px;color:var(--ink-2)}",
     ".ach-other{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}",
     ".ach-other[hidden]{display:none}",
-    "#achOtherModal{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:9998;display:flex;align-items:center;justify-content:center;padding:16px}",
-    "#achOtherModal .box{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:18px;max-width:420px;width:100%}",
-    "#achOtherModal .ttl{font-weight:700;font-size:16px;margin-bottom:12px}",
-    "#achOtherModal .links{display:flex;gap:8px;flex-wrap:wrap}",
     ".ach-maker{font-size:12.5px;color:var(--ink-2);margin:2px 0}",
     "#achItems.ach-poster{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}",
     "#achItems.ach-poster .ach-item{flex-direction:column;margin:0}",
@@ -368,10 +364,89 @@
     var m = addedMap()[t[0]];
     return m && m.count ? "追加実績 " + m.count + " " : "";
   }
-  function otherLinks(t) {
-    var h = "";
-    h += '<a class="ach-btn" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.trueachievements.com/search-results?search=' + encodeURIComponent(settings.lang === "en" ? (t[8] || enTitle[t[0]] || t[1]) : (enTitle[t[0]] || t[1])) + '">TAで検索</a>';
-    return h;
+  function platformLabel(t) {
+    return { current: "Xbox（現行機）", "360": "Xbox 360", wp: "Windows Phone", gfwl: "Games for Windows LIVE" }[t[6]] || t[6] || "";
+  }
+  function isRealStorePid(t) {
+    // 合成ID（tid- / x360- / wp- / gfwl-）と旧機種はストアURLを作らない。
+    return t[6] === "current" && /^[A-Z0-9]{12}$/.test(t[0] || "");
+  }
+  function storeUrl(t) {
+    if (!isRealStorePid(t)) return "";
+    var slug = String(t[8] || enTitle[t[0]] || t[1] || "game").normalize("NFKC").toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "game";
+    return "https://www.xbox.com/ja-JP/games/store/" + slug + "/" + t[0];
+  }
+  function englishTitle(t) { return t[8] || enTitle[t[0]] || t[1]; }
+  var galleryCache = null;
+  function loadGalleryData() {
+    if (!galleryCache) {
+      galleryCache = fetchJson("gallery.json?v=" + VER).then(function (d) { return d || {}; })
+        .catch(function () { return {}; });
+    }
+    return galleryCache;
+  }
+  // modalSetに無いタイトルでも、既存の豊富版モーダル（#mback/#mbody）と同じ見た目・構成で開く。
+  // 簡易版（タイトル/メーカー/G・件/TA/閉じるだけ）は廃止。modalSet有無で見た目を変えないための単一経路。
+  function openOtherRich(t) {
+    var mback = document.getElementById("mback");
+    var mbody = document.getElementById("mbody");
+    if (!mback || !mbody) return false;
+    var m = metaOf(t);
+    var en = englishTitle(t);
+    var store = storeUrl(t);
+    var today = todayJst();
+    var release = m[2] ? ((m[2] > today ? "発売予定 " : "発売日 ") + m[2]) : "発売日不明";
+    var addN = 0;
+    var e = addonEntry(t);
+    if (e && e.kind === "confirmed" && e.b < t[3]) addN = t[3] - e.b;
+    var am = addedMap()[t[0]];
+    if (am && am.count > addN) addN = am.count;
+    var achLine = t[3] > 0
+      ? "全" + t[3] + "件 ・ 合計 " + t[4].toLocaleString() + "G" +
+        (t[5] ? " ・ シークレット実績 " + t[5] + "件" : "") +
+        (addN ? " ・ 追加実績 " + addN + "件" : "")
+      : "実績なし／未収集（0件・0G）";
+    var html = "";
+    if (t[2]) {
+      html += store
+        ? '<a href="' + esc(store) + '" target="_blank" rel="noopener"><img class="mcover" src="' + esc(t[2]) + '" alt=""></a>'
+        : '<img class="mcover" src="' + esc(t[2]) + '" alt="">';
+    }
+    html += '<h3>' + esc(titleOf(t)) + '</h3>';
+    if (store) {
+      html += '<div class="price-row"><span class="price" style="font-size:16px;">' +
+        (m[2] && m[2] > today ? "発売予定" : "Xboxストア掲載") +
+        '</span><a class="mstore" href="' + esc(store) + '" target="_blank" rel="noopener">ストアで見る</a></div>';
+    }
+    html += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">' + esc(release) + '</div>';
+    if (platformLabel(t)) html += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">プラットフォーム ' + esc(platformLabel(t)) + '</div>';
+    if (m[0]) html += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">メーカー ' + esc(m[0]) + '</div>';
+    if (m[1] && m[1] !== m[0]) html += '<div style="font-size:12.5px;color:var(--ink-2);margin-top:2px;">開発元 ' + esc(m[1]) + '</div>';
+    html += '<div class="msec"><h4>実績</h4><div class="taline"><span>' + esc(achLine) + '</span></div></div>';
+    html += '<div class="msec"><h4>実績一覧</h4><button type="button" class="linkbtn" data-achlist="' + esc(t[0]) + '">実績一覧を表示</button><div class="achlist" data-achbox hidden></div></div>';
+    html += '<div data-ach-gallery-slot></div>';
+    html += '<div class="msec"><h4>リンク</h4><div class="links">' +
+      (store ? '<a class="store" href="' + esc(store) + '" target="_blank" rel="noopener">ストアで見る</a>' : "") +
+      '<a href="https://www.trueachievements.com/search-results?search=' + encodeURIComponent(en) + '" target="_blank" rel="noopener">TrueAchievements</a>' +
+      '<a href="https://howlongtobeat.com/?q=' + encodeURIComponent(en) + '" target="_blank" rel="noopener">HowLongToBeat</a>' +
+      '<a href="https://www.dekudeals.com/search?q=' + encodeURIComponent(en) + '" target="_blank" rel="noopener">Deku Deals</a>' +
+      '<a href="https://www.metacritic.com/search/' + encodeURIComponent(en) + '/" target="_blank" rel="noopener">Metacritic</a>' +
+      '<a href="https://open.spotify.com/search/' + encodeURIComponent(en + " soundtrack") + '" target="_blank" rel="noopener">Spotify</a>' +
+      '<a href="https://www.youtube.com/results?search_query=' + encodeURIComponent(en + " Xbox") + '" target="_blank" rel="noopener">YouTubeで検索</a>' +
+      '</div></div>';
+    mbody.innerHTML = html;
+    mback.hidden = false;
+    document.body.style.overflow = "hidden";
+    // ギャラリーは gallery.json にある場合だけ項目を出す。取得失敗でもモーダルは壊れない。
+    loadGalleryData().then(function (gal) {
+      var imgs = gal && gal[t[0]];
+      if (!imgs || !imgs.length || mback.hidden) return;
+      var slot = mbody.querySelector("[data-ach-gallery-slot]");
+      if (!slot) return;
+      slot.innerHTML = '<div class="msec"><h4>ギャラリー</h4><button type="button" class="linkbtn" data-gallery="' + esc(t[0]) + '">ギャラリーを表示</button><div class="galbox" data-galbox hidden></div></div>';
+    });
+    return true;
   }
   function makerHtml(t) {
     var m = metaOf(t), parts = [];
@@ -393,8 +468,8 @@
     var pins = lsGet(LS.pin, []);
     var pinned = pins.indexOf(t[0]) >= 0;
     var mp = t._modalPid || (modalSet[t[0]] ? t[0] : "");
-    // その他: モーダルデータがあれば index.html 側の全体ハンドラ [data-open] でその他ウィンドウを開く。
-    // 無いタイトル（360/WP/GFWL・非掲載）は従来のリンク集（TAで検索）を開閉するフォールバック。
+    // その他: モーダルデータがあれば index.html 側 openModal、無ければ openOtherRich。
+    // どちらも同じ豊富版ウィンドウで、modalSet有無で見た目を変えない（簡易版は廃止）。
     // カードのみ中段に「実績を表示」（2026-12-17孝太指示。セールチェック側は「ストアで見る」のまま）。
     // 行形式（ピン・最近見た・実績一覧ヘッダ）は従来通りピン留め／その他のみ。
     return '<div class="acts">' +
@@ -424,31 +499,15 @@
       '<div class="ttl" data-ach-open="' + esc(t[0]) + '">' + esc(titleOf(t)) + '</div>' + badges(t) + (opts.noMaker ? "" : makerHtml(t)) +
       (extra ? '<div class="ach-extra">' + extra + '</div>' : "") + countsHtml(t) + actsHtml(t, true) + '</div>';
   }
-  function openOtherFallback(t) {
-    var old = document.getElementById("achOtherModal");
-    if (old) old.remove();
-    var m = document.createElement("div");
-    m.id = "achOtherModal";
-    m.innerHTML = '<div class="box" role="dialog" aria-modal="true"><div class="ttl">' + esc(titleOf(t)) + '</div>' +
-      makerHtml(t) + countsHtml(t) +
-      '<div class="links">' + otherLinks(t) +
-      '<button type="button" class="ach-btn" data-ach-other-close>閉じる</button></div></div>';
-    function close() { m.remove(); document.body.style.overflow = ""; }
-    m.addEventListener("click", function (e) {
-      if (e.target === m || e.target.closest("[data-ach-other-close]")) close();
-    });
-    document.body.appendChild(m);
-    document.body.style.overflow = "hidden";
-  }
   function bindRows(body) {
     body.querySelectorAll("[data-ach-open]").forEach(function (b) {
       b.addEventListener("click", function () { openTitle(b.getAttribute("data-ach-open"), -1); });
     });
     body.querySelectorAll("[data-other]").forEach(function (b) {
       b.addEventListener("click", function (ev) {
-        // その他は必ずウィンドウを開く（2026-12-20修正）。
+        // その他は必ず豊富版ウィンドウを開く（2026-12-20修正、2026-12-21簡易版再発で単一経路化）。
         // モーダルデータがあるタイトルはindex.html側openModalを直接呼び、
-        // 開かなかった場合（データ不整合等）はフォールバックウィンドウを出す。
+        // 無い／開かなかった場合は openOtherRich で同じ豊富版を出す。
         ev.stopPropagation();
         var t = byPid[b.getAttribute("data-other")];
         var mp = b.getAttribute("data-open");
@@ -457,7 +516,7 @@
           var mb = document.getElementById("mback");
           if (mb && !mb.hidden) return;
         }
-        if (t) openOtherFallback(t);
+        if (t) openOtherRich(t);
       });
     });
     body.querySelectorAll("[data-goto]").forEach(function (b) {
@@ -829,7 +888,7 @@
     view = { kind: "new", q: "", mode: "title", shown: 100, pid: null, hl: -1, poster: true, maker: "", dev: "" };
     if (parts[1] === "t" && parts[2]) { view.kind = "title"; view.pid = decodeURIComponent(parts[2]); view.hl = parts[3] ? parseInt(parts[3], 10) : -1; }
     else if (["new", "added", "pins", "recent", "gacha", "upcoming", "released"].indexOf(parts[1]) >= 0) view.kind = parts[1];
-    else if (parts[1] === "s") { view.mode = parts[2] || "title"; view.q = decodeURIComponent(parts[3] || ""); }
+    else if (parts[1] === "s") { view.kind = "list"; view.mode = parts[2] || "title"; view.q = decodeURIComponent(parts[3] || ""); }
     panel.innerHTML = ""; // ヘッダ再生成（検索欄へ反映）
     activate();
   }
