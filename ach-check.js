@@ -5,7 +5,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261221d";
+  var VER = "20261221e";
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS.set) || "{}")); } catch (e) {}
@@ -94,6 +94,12 @@
     ".ach-archive-tools select{padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}",
     ".ach-archive-letters{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}",
     ".ach-archive-letters .ach-btn{padding:7px 10px;min-width:38px;font-size:13px}",
+    ".ach-pager{display:flex;align-items:center;justify-content:center;gap:14px;margin:26px 0 6px;flex-wrap:wrap}",
+    ".ach-pager button{padding:8px 20px;font-size:15px;font-weight:700;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer}",
+    ".ach-pager button:disabled{opacity:.4;cursor:default}",
+    ".ach-pager .pageno{font-size:14px;color:var(--ink-2);font-variant-numeric:tabular-nums}",
+    ".ach-pager select{padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}",
+    ".ach-pager .pagejump{font-size:13px;color:var(--ink-2);display:flex;align-items:center;gap:6px}",
     "@media(max-width:560px){.ach-row img.pkg,.ach-row .noimg{width:72px;height:72px}.ach-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}"
   ].join("\n");
   document.head.appendChild(css);
@@ -138,7 +144,8 @@
   function toggleLang() { settings.lang = settings.lang === "en" ? "ja" : "en"; saveSettings(); panel.innerHTML = ""; render(); }
   function todayJst() { return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10); }
   function defaultArchive() { return { q: "", letter: "all", kana: "all", platform: "all", year: "all", filter: "all" }; }
-  var view = { kind: "new", q: "", mode: "title", shown: 100, pid: null, hl: -1, poster: true, maker: "", dev: "", archive: defaultArchive(), backKind: "" };
+  var PAGE_SIZE = 100;
+  var view = { kind: "new", q: "", mode: "title", page: 1, pid: null, hl: -1, poster: true, maker: "", dev: "", archive: defaultArchive(), backKind: "", back: null };
   var listCache = {};
 
   function fetchJson(url) {
@@ -338,15 +345,15 @@
       b.addEventListener("click", function () {
         var a = b.getAttribute("data-act");
         if (a === "search") doSearch();
-        else if (a === "top") { view.kind = "new"; view.pid = null; view.q = ""; view.shown = 100; panel.innerHTML = ""; pushHash(); render(); }
-        else { view.kind = a; view.pid = null; view.shown = 100; pushHash(); render(); }
+        else if (a === "top") { view.kind = "new"; view.pid = null; view.q = ""; view.page = 1; panel.innerHTML = ""; pushHash(); render(); }
+        else { view.kind = a; view.pid = null; view.page = 1; pushHash(); render(); }
       });
     });
   }
   function doSearch() {
     view.q = document.getElementById("achQ").value.trim();
     view.mode = document.getElementById("achMode").value;
-    view.kind = "list"; view.pid = null; view.shown = 100;
+    view.kind = "list"; view.pid = null; view.page = 1;
     pushHash(); render();
   }
   function appRootPath() { return location.pathname.replace(/(game-pass|achievements|news)\/?$/, ""); }
@@ -359,15 +366,66 @@
     if (a.platform && a.platform !== "all") params.push("platform=" + encodeURIComponent(a.platform));
     if (a.year && a.year !== "all") params.push("year=" + encodeURIComponent(a.year));
     if (a.filter && a.filter !== "all") params.push("filter=" + encodeURIComponent(a.filter));
+    if (view.page > 1) params.push("page=" + view.page);
     return "#ach/archive" + (params.length ? "?" + params.join("&") : "");
   }
   function currentHash() {
     var h = "#ach";
     if (view.pid) h += "/t/" + encodeURIComponent(view.pid) + (view.hl >= 0 ? "/" + view.hl : "");
     else if (view.kind === "archive") h = archiveHash();
-    else if (view.kind !== "list") h += "/" + view.kind;
-    else if (view.q) h += "/s/" + view.mode + "/" + encodeURIComponent(view.q);
+    else if (view.kind === "maker" || view.kind === "dev") {
+      h += "/" + view.kind + "/" + encodeURIComponent(view.kind === "maker" ? view.maker : view.dev);
+      if (view.page > 1) h += "?page=" + view.page;
+    }
+    else if (view.kind !== "list") {
+      h += "/" + view.kind;
+      if (view.page > 1) h += "?page=" + view.page;
+    }
+    else if (view.q) {
+      h += "/s/" + view.mode + "/" + encodeURIComponent(view.q);
+      if (view.page > 1) h += "?page=" + view.page;
+    }
     return h;
+  }
+  // ページネーション（2026-12-21指示: 段階表示廃止、セールチェックと同じページボタン）
+  function pageSlice(rows) {
+    var pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+    if (!(view.page >= 1)) view.page = 1;
+    if (view.page > pages) view.page = pages;
+    var start = (view.page - 1) * PAGE_SIZE;
+    return { pages: pages, start: start, rows: rows.slice(start, start + PAGE_SIZE) };
+  }
+  function rangeText(total, pg) {
+    if (!total) return "0件";
+    return "全" + total.toLocaleString() + "件中 " + (pg.start + 1).toLocaleString() + "〜" +
+      (pg.start + pg.rows.length).toLocaleString() + "件";
+  }
+  function pagerHtml(pg) {
+    if (pg.pages <= 1) return "";
+    var opts = "";
+    for (var i = 1; i <= pg.pages; i++) opts += '<option value="' + i + '"' + (i === view.page ? " selected" : "") + '>' + i + '</option>';
+    return '<nav class="ach-pager" aria-label="ページ送り">' +
+      '<button type="button" data-ach-page="prev"' + (view.page <= 1 ? " disabled" : "") + '>← 前へ</button>' +
+      '<span class="pageno">' + view.page + ' / ' + pg.pages + ' ページ</span>' +
+      '<label class="pagejump">ページ<select data-ach-page-jump aria-label="ページ番号で移動">' + opts + '</select></label>' +
+      '<button type="button" data-ach-page="next"' + (view.page >= pg.pages ? " disabled" : "") + '>次へ →</button></nav>';
+  }
+  function bindPager(scope, redraw) {
+    function go(n) {
+      view.page = n;
+      pushHash();
+      redraw();
+      var body = document.getElementById("achBody");
+      if (body && body.scrollIntoView) body.scrollIntoView({ block: "start" });
+      else window.scrollTo(0, 0);
+    }
+    scope.querySelectorAll("[data-ach-page]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        go(view.page + (b.getAttribute("data-ach-page") === "next" ? 1 : -1));
+      });
+    });
+    var sel = scope.querySelector("[data-ach-page-jump]");
+    if (sel) sel.addEventListener("change", function () { go(parseInt(sel.value, 10) || 1); });
   }
   function pushHash() {
     try { history.pushState(null, "", appRootPath() + "achievements/" + currentHash()); } catch (e) {}
@@ -520,7 +578,7 @@
     opts = opts || {};
     return '<div class="ach-card"><div class="ach-imgwrap">' + (opts.badge || "") +
       (t[2] ? '<img class="pkg" loading="lazy" data-ach-open="' + esc(t[0]) + '" src="' + esc(t[2]) + '" alt="">' : '<div class="noimg" data-ach-open="' + esc(t[0]) + '">画像なし</div>') + '</div>' +
-      '<div class="ttl" data-ach-open="' + esc(t[0]) + '">' + esc(titleOf(t)) + '</div>' + badges(t) + (opts.noMaker ? "" : makerHtml(t)) +
+      '<div class="ttl" data-ach-open="' + esc(t[0]) + '">' + esc(titleOf(t)) + '</div>' + badges(t) +
       (extra ? '<div class="ach-extra">' + extra + '</div>' : "") + countsHtml(t) + actsHtml(t, true) + '</div>';
   }
   function bindRows(body) {
@@ -584,14 +642,14 @@
   function renderList(body) {
     if (view.mode === "ach" && view.q) return renderAchSearch(body);
     var rows = filtered();
-    var html = '<p style="color:var(--ink-2);font-size:13px">' + rows.length.toLocaleString() + '件ヒット（全' + (view.total || titles.length).toLocaleString() + 'タイトル）</p>';
+    var pg = pageSlice(rows);
+    var html = '<p style="color:var(--ink-2);font-size:13px">' + rows.length.toLocaleString() + '件ヒット（全' + (view.total || titles.length).toLocaleString() + 'タイトル）／' + rangeText(rows.length, pg) + '</p>';
     if (!rows.length) html += '<div class="ach-empty">条件に合うタイトルがありませんでした。</div>';
-    if (rows.length) html += '<div class="ach-cards">' + rows.slice(0, view.shown).map(function (t) { return cardHtml(t, "", { noMaker: true }); }).join("") + '</div>';
-    if (rows.length > view.shown) html += '<div style="text-align:center;margin:12px"><button type="button" class="ach-btn ach-big" id="achMore">もっと見る</button></div>';
+    if (rows.length) html += '<div class="ach-cards">' + pg.rows.map(function (t) { return cardHtml(t, ""); }).join("") + '</div>';
+    html += pagerHtml(pg);
     body.innerHTML = html;
     bindRows(body);
-    var more = document.getElementById("achMore");
-    if (more) more.addEventListener("click", function () { view.shown += 100; renderList(body); });
+    bindPager(body, function () { renderList(body); });
   }
   var namesData = null;
   function renderAchSearch(body) {
@@ -612,14 +670,16 @@
           }
         }
       }
-      var html = '<p style="color:var(--ink-2);font-size:13px">' + hits.length + '件ヒット' + (hits.length >= 300 ? "（300件まで表示）" : "") + '</p>';
+      var pg = pageSlice(hits);
+      var html = '<p style="color:var(--ink-2);font-size:13px">' + hits.length + '件ヒット' + (hits.length >= 300 ? "（300件まで）" : "") + '／' + rangeText(hits.length, pg) + '</p>';
       if (!hits.length) html += '<div class="ach-empty">条件に合う実績がありませんでした。</div>';
-      html += hits.map(function (h) {
+      html += pg.rows.map(function (h) {
         var t0 = titles[h[1]]; var t = (t0 && t0._rep && byPid[t0._rep]) || t0;
         return '<div class="ach-item"><div><div class="nm" data-jump="' + esc(t[0]) + '" data-idx="' + h[2] + '">' + esc(h[0]) + '</div>' +
           '<div class="ds">' + esc(titleOf(t)) + '</div></div></div>';
-      }).join("");
+      }).join("") + pagerHtml(pg);
       body.innerHTML = html;
+      bindPager(body, function () { renderAchSearch(body); });
       body.querySelectorAll("[data-jump]").forEach(function (el) {
         el.addEventListener("click", function () { openTitle(el.getAttribute("data-jump"), parseInt(el.getAttribute("data-idx"), 10)); });
       });
@@ -646,12 +706,15 @@
         return;
       }
       items.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
-      body.innerHTML = '<div class="ach-cards">' + items.map(function (x) {
+      var pg = pageSlice(items);
+      body.innerHTML = '<p style="color:var(--ink-2);font-size:13px">' + (kind === "new" ? "新着実績" : "追加実績") + '：' + rangeText(items.length, pg) + '</p>' +
+        '<div class="ach-cards">' + pg.rows.map(function (x) {
         // 日付（○日前）は新着実績のみ。追加実績には日付を付けない（2026-12-17指示）
         var extra = kind === "new" ? '<div style="font-size:12px;color:var(--ink-2)">' + daysAgo(x.date) + '</div>' : "";
-        return cardHtml(byPid[x.pid], extra, { badge: newBadgeHtml(x.date), noMaker: kind === "added" });
-      }).join("") + '</div>';
+        return cardHtml(byPid[x.pid], extra, { badge: newBadgeHtml(x.date) });
+      }).join("") + '</div>' + pagerHtml(pg);
       bindRows(body);
+      bindPager(body, function () { renderChanges(body, kind); });
     });
   }
   function renderMetaList(body, kind) {
@@ -674,21 +737,21 @@
       rows = titles.filter(function (t) { return visibleTitle(t) && metaOf(t)[1] === view.dev; });
       head = "開発元: " + view.dev;
     }
-    var html = '<p style="color:var(--ink-2);font-size:13px">' + esc(head) + '：' + rows.length.toLocaleString() + '件</p>';
+    var pg = pageSlice(rows);
+    var html = '<p style="color:var(--ink-2);font-size:13px">' + esc(head) + '：' + rangeText(rows.length, pg) + '</p>';
     if (!rows.length) html += '<div class="ach-empty">該当するタイトルがありませんでした。</div>';
     var useCard = (kind === "upcoming" || kind === "released");
-    var listHtml = rows.slice(0, view.shown).map(function (t) {
+    var listHtml = pg.rows.map(function (t) {
       var d = metaOf(t)[2];
       var extra = d ? '<div style="font-size:12px;color:var(--ink-2)">' +
         (kind === "upcoming" ? "発売予定 " : "発売日 ") + esc(d) + '</div>' : "";
       return useCard ? cardHtml(t, extra, { badge: newBadgeHtml(kind === "released" ? d : (d && (new Date(d) - Date.now()) < 5 * 86400000 ? new Date(Date.now() - 3600000).toISOString() : "")) }) : rowHtml(t, extra);
     }).join("");
     html += useCard ? '<div class="ach-cards">' + listHtml + '</div>' : listHtml;
-    if (rows.length > view.shown) html += '<div style="text-align:center;margin:12px"><button type="button" class="ach-btn ach-big" id="achMore">もっと見る</button></div>';
+    html += pagerHtml(pg);
     body.innerHTML = html;
     bindRows(body);
-    var more = document.getElementById("achMore");
-    if (more) more.addEventListener("click", function () { view.shown += 100; renderMetaList(body, kind); });
+    bindPager(body, function () { renderMetaList(body, kind); });
   }
 
   function archiveAddedCount(t, amap) {
@@ -798,7 +861,7 @@
         : "") +
       '<div id="achArchiveResults"></div>';
     function changed() {
-      view.shown = 100;
+      view.page = 1;
       replaceHash();
       drawArchiveResults(body);
     }
@@ -810,7 +873,7 @@
       b.addEventListener("click", function () {
         a.letter = b.getAttribute("data-archive-letter");
         if (a.letter !== "ja") a.kana = "all";
-        view.shown = 100;
+        view.page = 1;
         replaceHash();
         renderArchive(body); // 五十音列の表示/非表示を切り替える
       });
@@ -825,7 +888,7 @@
       });
     });
     document.getElementById("achArchiveReset").addEventListener("click", function () {
-      view.archive = defaultArchive(); view.shown = 100; replaceHash(); renderArchive(body);
+      view.archive = defaultArchive(); view.page = 1; replaceHash(); renderArchive(body);
     });
     drawArchiveResults(body);
   }
@@ -833,22 +896,22 @@
     var box = document.getElementById("achArchiveResults");
     if (!box) return;
     var rows = archiveRows();
+    var pg = pageSlice(rows);
     var today = todayJst();
-    var html = '<p style="color:var(--ink-2);font-size:13px">' + rows.length.toLocaleString() + '件（全' + (view.total || titles.length).toLocaleString() + 'タイトル中）</p>';
+    var html = '<p style="color:var(--ink-2);font-size:13px">' + rows.length.toLocaleString() + '件（全' + (view.total || titles.length).toLocaleString() + 'タイトル中）／' + rangeText(rows.length, pg) + '</p>';
     if (!rows.length) html += '<div class="ach-empty">条件に合うタイトルがありませんでした。</div>';
     if (rows.length) {
-      html += '<div class="ach-cards">' + rows.slice(0, view.shown).map(function (t) {
+      html += '<div class="ach-cards">' + pg.rows.map(function (t) {
         var d = metaOf(t)[2] || "";
         var extra = '<div style="font-size:12px;color:var(--ink-2)">' +
           (d ? (d > today ? "発売予定 " : "発売日 ") + esc(d) : "発売日不明") + '</div>';
         return cardHtml(t, extra);
       }).join("") + '</div>';
     }
-    if (rows.length > view.shown) html += '<div style="text-align:center;margin:12px"><button type="button" class="ach-btn ach-big" id="achArchiveMore">もっと表示</button></div>';
+    html += pagerHtml(pg);
     box.innerHTML = html;
     bindRows(box);
-    var more = document.getElementById("achArchiveMore");
-    if (more) more.addEventListener("click", function () { view.shown += 100; drawArchiveResults(body); });
+    bindPager(box, function () { drawArchiveResults(body); });
   }
   function renderPinsRecent(body, kind) {
     var seenId = {};
@@ -858,12 +921,14 @@
       if (seenId[pid] || !byPid[pid] || !visibleTitle(byPid[pid])) return false;
       seenId[pid] = 1; return true;
     });
-    var html = "";
+    var pg = pageSlice(ids);
+    var html = '<p style="color:var(--ink-2);font-size:13px">' + (kind === "pins" ? "ピン留め" : "最近見た") + '：' + rangeText(ids.length, pg) + '</p>';
     if (kind === "pins" && ids.length) html += '<div class="ach-bar"><button type="button" class="ach-btn" id="achPinClear">ピン留めクリア</button></div>';
     if (!ids.length) html += '<div class="ach-empty">' + (kind === "pins" ? "ピン留めしたタイトルはまだありません。" : "最近見たタイトルはまだありません。") + '</div>';
-    html += ids.map(function (pid) { return rowHtml(byPid[pid]); }).join("");
+    html += pg.rows.map(function (pid) { return rowHtml(byPid[pid]); }).join("") + pagerHtml(pg);
     body.innerHTML = html;
     bindRows(body);
+    bindPager(body, function () { renderPinsRecent(body, kind); });
     var c = document.getElementById("achPinClear");
     if (c) c.addEventListener("click", function () { lsSet(LS.pin, []); render(); });
   }
@@ -931,7 +996,11 @@
     if (nx) nx.addEventListener("click", function () { step(1); });
   }
   function openTitle(pid, hl) {
-    if (view.kind !== "title") view.backKind = view.kind;
+    if (view.kind !== "title") {
+      view.backKind = view.kind;
+      view.back = { kind: view.kind, page: view.page, q: view.q, mode: view.mode,
+        maker: view.maker, dev: view.dev, archive: Object.assign({}, view.archive) };
+    }
     view.kind = "title"; view.pid = pid; view.hl = hl;
     var rec = lsGet(LS.recent, []).filter(function (x) { return x !== pid; });
     rec.unshift(pid); lsSet(LS.recent, rec.slice(0, 30));
@@ -994,7 +1063,14 @@
       body.innerHTML = html;
       bindRows(body);
       document.getElementById("achBack").addEventListener("click", function () {
-        view.kind = view.backKind === "archive" ? "archive" : "list";
+        var b = view.back;
+        if (b) {
+          view.kind = b.kind; view.page = b.page || 1; view.q = b.q || ""; view.mode = b.mode || "title";
+          view.maker = b.maker || ""; view.dev = b.dev || "";
+          if (b.archive) view.archive = Object.assign(defaultArchive(), b.archive);
+        } else {
+          view.kind = view.backKind === "archive" ? "archive" : "list";
+        }
         view.pid = null; view.hl = -1; pushHash(); render();
       });
       document.getElementById("achLang2").addEventListener("click", toggleLang);
@@ -1116,7 +1192,7 @@
     var h = location.hash || "";
     if (!isAchUrl()) { deactivate(); return; }
     var parts = h.split("/");
-    view = { kind: "new", q: "", mode: "title", shown: 100, pid: null, hl: -1, poster: true, maker: "", dev: "", archive: defaultArchive(), backKind: "" };
+    view = { kind: "new", q: "", mode: "title", page: 1, pid: null, hl: -1, poster: true, maker: "", dev: "", archive: defaultArchive(), backKind: "", back: null };
     if (parts[1] === "t" && parts[2]) { view.kind = "title"; view.pid = decodeURIComponent(parts[2]); view.hl = parts[3] ? parseInt(parts[3], 10) : -1; }
     else if (parts[1] && parts[1].indexOf("archive") === 0) {
       view.kind = "archive";
@@ -1143,9 +1219,28 @@
       if (["all", "current", "360", "wp", "gfwl"].indexOf(params.platform) >= 0) view.archive.platform = params.platform;
       if (params.year === "all" || params.year === "unknown" || /^\d{4}$/.test(params.year || "")) view.archive.year = params.year;
       if (["all", "sale", "gp", "added"].indexOf(params.filter) >= 0) view.archive.filter = params.filter;
+      if (/^\d+$/.test(params.page || "")) view.page = Math.max(1, parseInt(params.page, 10));
     }
-    else if (["new", "added", "pins", "recent", "gacha", "upcoming", "released"].indexOf(parts[1]) >= 0) view.kind = parts[1];
-    else if (parts[1] === "s") { view.kind = "list"; view.mode = parts[2] || "title"; view.q = decodeURIComponent(parts[3] || ""); }
+    else if (parts[1] && ["new", "added", "pins", "recent", "gacha", "upcoming", "released"].indexOf(parts[1].split("?")[0]) >= 0) {
+      view.kind = parts[1].split("?")[0];
+      var pm = /[?&]page=(\d+)/.exec(parts[1]);
+      if (pm) view.page = Math.max(1, parseInt(pm[1], 10));
+    }
+    else if ((parts[1] === "maker" || parts[1] === "dev") && parts[2]) {
+      view.kind = parts[1];
+      var mv = parts[2].split("?")[0];
+      try { mv = decodeURIComponent(mv); } catch (e) {}
+      if (view.kind === "maker") view.maker = mv; else view.dev = mv;
+      var mm = /[?&]page=(\d+)/.exec(parts[2]);
+      if (mm) view.page = Math.max(1, parseInt(mm[1], 10));
+    }
+    else if (parts[1] === "s") {
+      view.kind = "list"; view.mode = parts[2] || "title";
+      var qv = (parts[3] || "").split("?")[0];
+      try { view.q = decodeURIComponent(qv); } catch (e) { view.q = qv; }
+      var sm = /[?&]page=(\d+)/.exec(parts[3] || "");
+      if (sm) view.page = Math.max(1, parseInt(sm[1], 10));
+    }
     panel.innerHTML = ""; // ヘッダ再生成（検索欄へ反映）
     activate();
   }
