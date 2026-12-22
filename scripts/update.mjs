@@ -1007,6 +1007,7 @@ function seoHeadBlock(pageKey) {
     '<!-- seo-base:start -->',
     `<meta name="description" content="${page.description}" />`,
     '<meta name="robots" content="index,follow,max-image-preview:large" />',
+    '<meta name="google-site-verification" content="_kY03ueTqM9AeWGWAaq1_U4Mcs_zEBFfUmZg_y8Ldho" />',
     '<meta name="theme-color" content="#107c10" />',
     `<link rel="canonical" href="${url}" />`,
     `<link rel="icon" href="${favicon}" type="image/svg+xml" />`,
