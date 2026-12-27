@@ -5,7 +5,7 @@
    土曜の全カタログ統合後は ach-check-index.json を差し替えるだけで対象が広がる。 */
 (function () {
   "use strict";
-  var VER = "20261227b";
+  var VER = "20261227c";
   var COMMENT_API = "https://xbox-ach-comments.dabudora360.workers.dev"; // ゲーム毎コメント (Worker+D1)
   var LS = { pin: "xbox-ach-pins", recent: "xbox-ach-recent", set: "xbox-ach-settings" };
   var settings = { secret: "blur", sort: "new", platform: "all", badge: "all", lang: "ja" };
@@ -1697,22 +1697,33 @@
     if (isSaleTop()) renderSaleTop();
     else { saleTopEl.hidden = true; document.body.classList.remove("sale-top"); }
   }
-  // 見出しテキストクリックで各トップへ（ボタンは増やさない。2026-12-26決定）
-  var heroH1 = document.querySelector("header.hero h1");
-  if (heroH1) {
-    heroH1.title = "トップへ戻る";
-    heroH1.addEventListener("click", function () {
-      var st = saleState();
+  // 「トップページ」ボタン（2026-12-27孝太指示）: 「メニューを閉じる」の左に設置。
+  // 見出しクリックでトップ、は廃止。セールタブは従来のセール一覧表示に戻す
+  // （index.html側パッチ）。実績チェック中は実績トップ、それ以外はセールトップへ。
+  var menuBtn = document.getElementById("menuBtn");
+  if (menuBtn && !document.getElementById("topPageBtn")) {
+    var topBtn = document.createElement("button");
+    topBtn.type = "button"; topBtn.id = "topPageBtn"; topBtn.className = "menubtn";
+    topBtn.textContent = "トップページ";
+    topBtn.style.marginRight = "8px";
+    menuBtn.parentNode.insertBefore(topBtn, menuBtn);
+    topBtn.addEventListener("click", function () {
       if (document.body.classList.contains("mode-ach")) {
         view.kind = "top"; view.pid = null; view.page = 1; view.q = "";
         panel.innerHTML = ""; pushHash(); render();
         window.scrollTo(0, 0);
-      } else if (st && st.mode === "sale") {
-        st.saleTop = true;
-        if (typeof window.render === "function") window.render();
-        syncSaleTop();
-        window.scrollTo(0, 0);
+        return;
       }
+      var st = saleState();
+      if (!st || st.mode !== "sale") {
+        var saleBtn = document.getElementById("modeSale");
+        if (saleBtn) saleBtn.click();
+        st = saleState();
+      }
+      if (st) st.saleTop = true;
+      if (typeof window.render === "function") window.render();
+      syncSaleTop();
+      window.scrollTo(0, 0);
     });
   }
   // 検索・絞り込み・リスト切替をしたらトップを抜けて既存一覧へ（ストア切り替えはトップ維持）
