@@ -1,0 +1,14 @@
+# XBOX実績チェック ゲーム毎コメント Worker
+# デプロイ済み: https://xbox-ach-comments.dabudora360.workers.dev
+# 再デプロイ: wrangler deploy（secretは保持される）
+# secret設定: wrangler secret put ADMIN_TOKEN / wrangler secret put IP_SALT
+#   ※秘密値はこのファイル・リポジトリに書かないこと
+name = "xbox-ach-comments"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "xbox-ach-comments"
+database_id = "91df5dc1-1a75-41c1-83b3-c1a22850ce14"
