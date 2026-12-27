@@ -1195,12 +1195,118 @@ function ensureTabShells() {
   writeFileSync(join(ROOT, 'robots.txt'),
     `User-agent: *\nAllow: /\n\nSitemap: ${SEO_SITE_URL}sitemap.xml\n`);
 }
+
+// 2026-12-27孝太指示（来週作業前倒し項目1・2・4）: index.html側UIへの冪等パッチ。
+// root index.html は毎回この関数を通るので、手動アップロードなしで反映・維持される。
+// - カード「コンプ時間」→「プレイ時間目安」（その他内はHowLongToBeat表記維持）
+// - プレイ時間の検索/絞り込み項目（hSel）を削除
+// - 日本/USストアボタンを「ストア切り替え（日本/US）」トグル1つに統合
+// - 小さく目立たない管理者リンク
+// - ニュース「今週発売のゲーム」削除（新発売と重複）
+// - タブ切替バグ修正: 実績→ニュース往復2回目で state.mode が news のまま残り
+//   setMode が呼ばれず、ニュース見出しの下にセール内容が出ていた。
+// - セールトップ用 state.saleTop（描画は ach-check.js 側）
+function ensureBatch20261227(html) {
+  if (html.includes('id="storeToggle"') && html.includes('プレイ時間目安 約') &&
+      html.includes('管理者dabudora360') && !html.includes('hSel') &&
+      !html.includes('今週発売のゲーム') && html.includes('class="achi" loading="lazy" alt="" onerror')) return html;
+  let out = html;
+  const reps = [
+    // カード表記（その他内の withScore 分岐は触らない）
+    [`s += '<span>コンプ時間 約' + fmtH(hv) + '時間</span>';`,
+     `s += '<span>プレイ時間目安 約' + fmtH(hv) + '時間</span>';`],
+    // ストア切り替えトグル
+    [`<button type="button" id="storeJp" class="tgl on" aria-pressed="true">日本ストア</button>
+            <button type="button" id="storeUs" class="tgl" aria-pressed="false">USストア</button>`,
+     `<button type="button" id="storeToggle" class="tgl" aria-pressed="false">ストア切り替え（日本）</button>`],
+    [`var btnOn = { storeJp: s === "jp", storeUs: s === "us", storeFree:`,
+     `var btnOn = { storeFree:`],
+    [`document.getElementById("storeJp").addEventListener("click", function () { if (state.store !== "jp") setStore("jp"); });
+      document.getElementById("storeUs").addEventListener("click", function () { if (state.store !== "us") setStore("us"); });`,
+     `// ストア切り替え: 現在のリージョンを表示し、押すと日本⇔USを切り替える。
+      // 無料/Deals With Game Pass/Free Play Days/PCゲーム表示中は同じリストのリージョンだけ替える。
+      function syncStoreToggle() {
+        var b = document.getElementById("storeToggle");
+        if (!b) return;
+        var us = isUsStore();
+        b.textContent = us ? "ストア切り替え（US）" : "ストア切り替え（日本）";
+        b.classList.toggle("on", us);
+        b.setAttribute("aria-pressed", us ? "true" : "false");
+      }
+      document.getElementById("storeToggle").addEventListener("click", function () {
+        var cur = state.store;
+        var next;
+        if (cur === "jp") next = "us";
+        else if (cur === "us") next = "jp";
+        else if (/_us$/.test(cur)) next = cur.replace(/_us$/, "");
+        else next = cur + "_us";
+        setStore(next);
+        syncStoreToggle();
+      });`],
+    // setStore 内でトグル表示を同期（保存済みストア復元・USのみ等からも）
+    [`        buildById();
+        buildPubs();
+        document.getElementById("meta-count").textContent = curItems().length + "件";
+        if (!skipSave) { try { localStorage.setItem("xbox-sale-store", s); } catch (e) {} }`,
+     `        buildById();
+        buildPubs();
+        document.getElementById("meta-count").textContent = curItems().length + "件";
+        if (typeof syncStoreToggle === "function") syncStoreToggle();
+        if (!skipSave) { try { localStorage.setItem("xbox-sale-store", s); } catch (e) {} }`],
+    // 管理者リンク（小さく目立たない場所: ページ末尾）
+    [`    <div class="mback" id="mback" hidden>`,
+     `    <footer style="margin:24px 0 8px;text-align:center;font-size:11px;color:var(--ink-3);"><a href="https://x.com/dabudora360" target="_blank" rel="noopener" style="color:var(--ink-3);text-decoration:none;">管理者dabudora360</a></footer>
+    <div class="mback" id="mback" hidden>`],
+    // ニュース「今週発売のゲーム」ボタン削除
+    [`          <button type="button" class="tgl" data-ntab="week" aria-pressed="false">今週発売のゲーム</button>\n`, ``],
+    [`        if (nf) nf.hidden = (newsTab === "sale" || newsTab === "trailer" || newsTab === "week");`,
+     `        if (nf) nf.hidden = (newsTab === "sale" || newsTab === "trailer");`],
+    [`        if (newsTab === "week") { renderWeekReleases(); return; }\n`, ``],
+    // タブ切替バグ修正（実績表示中は state.mode が前タブのままなので必ず setMode する）
+    [`document.getElementById("modeSale").addEventListener("click", function () { syncTabHash("sale"); markTab("sale"); if (state.mode !== "sale") setMode("sale"); });`,
+     `document.getElementById("modeSale").addEventListener("click", function () { syncTabHash("sale"); markTab("sale"); if (state.mode !== "sale" || document.body.classList.contains("mode-ach")) setMode("sale"); else { state.saleTop = true; render(); } });`],
+    [`document.getElementById("modeGp").addEventListener("click", function () { syncTabHash("gpcat"); markTab("gpcat"); if (state.mode !== "gpcat") setMode("gpcat"); });`,
+     `document.getElementById("modeGp").addEventListener("click", function () { syncTabHash("gpcat"); markTab("gpcat"); if (state.mode !== "gpcat" || document.body.classList.contains("mode-ach")) setMode("gpcat"); });`],
+    [`document.getElementById("modeNews").addEventListener("click", function () { syncTabHash("news"); markTab("news"); if (state.mode !== "news") setMode("news"); });`,
+     `document.getElementById("modeNews").addEventListener("click", function () { syncTabHash("news"); markTab("news"); if (state.mode !== "news" || document.body.classList.contains("mode-ach")) setMode("news"); });`],
+    // セールトップ状態
+    [`var state = { q: "", mode: "sale",`,
+     `var state = { q: "", mode: "sale", saleTop: true,`],
+    [`      function setMode(m, urlMode) {
+        if (m === "gpcat" && !ITEMS_GPCAT.length) m = "sale";`,
+     `      function setMode(m, urlMode) {
+        if (m === "gpcat" && !ITEMS_GPCAT.length) m = "sale";
+        if (m === "sale") state.saleTop = true;`],
+    // プレイ時間フィルタのリスナー削除
+    [`      document.getElementById("hSel").addEventListener("change", function (e) { state.hBand = e.target.value; syncHHide(); render(); });
+      function syncHHide() { var chk = document.getElementById("hHideChk"), lbl = document.getElementById("hHideLbl"); if (!state.hBand) { chk.checked = false; chk.disabled = true; state.hHide = false; lbl.textContent = "時間以上を隠す"; } else { chk.disabled = false; lbl.textContent = state.hBand.split("-")[0] + "時間以上を隠す"; } }
+      document.getElementById("hHideChk").addEventListener("change", function (e) { state.hHide = e.target.checked; render(); });
+`, ``],
+  ];
+  let missing = 0;
+  for (const [from, to] of reps) {
+    if (!out.includes(from)) { missing++; continue; }
+    out = out.replace(from, to);
+  }
+  // その他モーダルの実績アイコンも壊れ画像を出さない（360アイコン404対策）
+  out = out.replace(
+    `var icon = a[3] ? '<img class="achi" loading="lazy" alt="" src="https://images-eds-ssl.xboxlive.com/image?url=' + encodeURIComponent(a[3]) + '&w=128&h=128&format=jpg">' : '';`,
+    `var icon = a[3] ? '<img class="achi" loading="lazy" alt="" onerror="this.remove()" src="' + (/^https?:\\/\\//.test(a[3]) ? a[3] : "https://images-eds-ssl.xboxlive.com/image?url=" + encodeURIComponent(a[3]) + "&w=128&h=128&format=jpg") + '">' : '';`);
+  // プレイ時間フィルタUI（hSel一式）と絞り込みロジックを除去
+  out = out.replace(/\s*<span class="pctctl"><label for="hSel">[\s\S]*?<\/label><\/span>/, '');
+  out = out.replace(/if \(state\.hBand\) \{[\s\S]*?\} if \(state\.taHide/, 'if (state.taHide');
+  // 今週発売の描画関数を除去（ach-recent.json 依存も一緒に消える）
+  out = out.replace(/ {6}\/\/ 今週発売のゲーム：[\s\S]*?(?= {6}function populateNewsSrc)/, '');
+  if (missing) console.log(`20261227バッチパッチ: 置換できない箇所が${missing}件あります（index.html側の形式変更を確認）`);
+  return out;
+}
+
 async function main() {
   ensureTabShells();
-  let html = ensureTabRouting(ensureSeoHead(readFileSync(INDEX, 'utf8')));
+  let html = ensureBatch20261227(ensureTabRouting(ensureSeoHead(readFileSync(INDEX, 'utf8'))));
   // XBOX実績チェックタブ（2026-12-17前倒し公開）
-  if (!html.includes('ach-check.js')) html = html.replace('</body>', '<script src="/xbox-sale-info/ach-check.js?v=20261221i"></script>\n  </body>');
-  html = html.replace(/src="(?:\.\/|\/xbox-sale-info\/)?ach-check\.js\?v=[0-9a-zA-Z]+"/, 'src="/xbox-sale-info/ach-check.js?v=20261221i"');
+  if (!html.includes('ach-check.js')) html = html.replace('</body>', '<script src="/xbox-sale-info/ach-check.js?v=20261227b"></script>\n  </body>');
+  html = html.replace(/src="(?:\.\/|\/xbox-sale-info\/)?ach-check\.js\?v=[0-9a-zA-Z]+"/, 'src="/xbox-sale-info/ach-check.js?v=20261227b"');
   const itemsSpan = extractArray(html, 'var ITEMS =');
   const oldItems = JSON.parse(itemsSpan.text);
   let oldUsItems = [];
@@ -1249,34 +1355,6 @@ async function main() {
       if (fetchedTrailers.length >= 1) { html = embedTrailerItems(html, fetchedTrailers); console.log(`予告編: ${fetchedTrailers.length} 件`); }
       else console.log('予告編取得が 0 件のため前回分を維持します');
     } catch (e) { console.log(`予告編取得に失敗（前回分を維持）: ${e.message}`); }
-    // 実績チェック用メタ（メーカー/開発元/発売日）とニュース「今週発売」用 ach-recent.json を更新
-  try {
-    const metaPath = join(ROOT, 'ach-meta.json');
-    let achMeta = { generated: today, meta: {} };
-    if (existsSync(metaPath)) { try { achMeta = JSON.parse(readFileSync(metaPath, 'utf8')); } catch { /* 壊れていたら作り直す */ } }
-    achMeta.meta = achMeta.meta || {};
-    let metaTouched = 0;
-    for (const [id, p] of ja) {
-      const lp = p?.LocalizedProperties?.[0] || {};
-      const rel = (p?.MarketProperties?.[0]?.OriginalReleaseDate || '').slice(0, 10);
-      const entry = [lp.PublisherName || '', lp.DeveloperName || '', rel && rel.slice(0, 4) < '2100' ? rel : ''];
-      if (entry.some(Boolean) && JSON.stringify(achMeta.meta[id]) !== JSON.stringify(entry)) { achMeta.meta[id] = entry; metaTouched++; }
-    }
-    achMeta.generated = today;
-    writeFileSync(metaPath, JSON.stringify(achMeta));
-    const idxPath = join(ROOT, 'ach-check-index.json');
-    if (existsSync(idxPath)) {
-      const idx = JSON.parse(readFileSync(idxPath, 'utf8'));
-      const from = new Date(Date.parse(today + 'T00:00:00Z') - 13 * 86400000).toISOString().slice(0, 10);
-      const recent = (idx.titles || [])
-        .filter((t) => t[6] === 'current' && achMeta.meta[t[0]] && achMeta.meta[t[0]][2] >= from && achMeta.meta[t[0]][2] <= today)
-        .map((t) => ({ id: t[0], t: t[1], img: t[2], pub: achMeta.meta[t[0]][0], dev: achMeta.meta[t[0]][1], dt: achMeta.meta[t[0]][2], n: t[3], g: t[4] }))
-        .sort((a, b) => String(b.dt).localeCompare(String(a.dt)));
-      writeFileSync(join(ROOT, 'ach-recent.json'), JSON.stringify({ generated: today, items: recent }));
-      console.log(`ach-meta更新: ${metaTouched} 件 / ach-recent: ${recent.length} 件`);
-    }
-  } catch (e) { console.log(`ach-meta更新に失敗（本体は継続）: ${e.message}`); }
-
   writeFileSync(INDEX, html);
     console.log(`ニュース専用更新完了: ${newsItems.length} 件`);
     return;
