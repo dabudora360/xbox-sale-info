@@ -38,6 +38,17 @@ API負荷: 1 titleId = JP 1コール（変化時のみ EN 追加1コール）。
   並行4・429で即停止（その日は終了、state は確認済み分まで保存）。
   実績数だけの軽量エンドポイントは公式APIに無いため一覧取得が最小単位。
   2026-12-17 の一括取得では1日11,873コールで429なしだった実績がある。
+新規カタログ登録時の分類（2026-12-27孝太指示）:
+  catalog-universe 差分で見つけた未収録タイトルは、登録前に
+  `--classify-new-catalog newcomers.json`（[{pid,release,n}]）で分類すること。
+  - backfill（発売日が古い／発売日なしで実績が既にある）: マスターへ登録だけ。
+    newTitles（新着実績）へは絶対に入れない。初見＝新作ではない
+    （2026-12-25 Colt Canyon 等10本を誤って新着記録した再発防止）。
+  - store-new-unknown（発売日なし・実績0件）: ach-meta.json の
+    storeNewUnknown へ {pid, fs:検知日} を追加し、ストア新着に発売日不明で出す
+    （BioShockリメイク型）。発売日登録・実績出現で自動的に外れる。
+  - upcoming/new（発売予定・直近発売）: 実績があれば newTitles 候補。
+
 トークンコスト: スクリプト実行のみでほぼゼロ。変化があった日だけ
   公開作業（ブラウザアップロード）にエージェントが関与する。
 """
@@ -336,6 +347,33 @@ def update_meta(pid, store):
     return True
 
 
+def classify_catalog_newcomer(release, n, today):
+    """新規カタログ登録タイトルの分類。backfill は新着記録禁止。"""
+    release = (release or "")[:10]
+    if release and release[:4] >= "2100":
+        release = ""
+    if release > today:
+        return "upcoming"
+    if release:
+        try:
+            age = (datetime.date.fromisoformat(today)
+                   - datetime.date.fromisoformat(release)).days
+        except ValueError:
+            return "backfill"
+        return "new" if age <= 30 else "backfill"
+    # 発売日なし: 実績が既にある＝旧作の未収録分（バックフィル）。
+    # 実績0件＝発売日未定の新規登録（ウィッシュリストのみ等）。
+    return "store-new-unknown" if not n else "backfill"
+
+
+def classify_catalog_newcomers(newcomers, today):
+    out = {"backfill": [], "store-new-unknown": [], "upcoming": [], "new": []}
+    for e in newcomers:
+        kind = classify_catalog_newcomer(e.get("release"), e.get("n") or 0, today)
+        out[kind].append(e.get("pid"))
+    return out
+
+
 def write_queue_meta(queue, master, today):
     """発売前検知キューと発売日不明の先行収録分を ach-meta.json へ書き出す。
 
@@ -377,16 +415,34 @@ def write_queue_meta(queue, master, today):
     unknown = sorted(
         pid for pid, e in master.items()
         if e.get("prerelease") and not (meta.get(pid) or ["", "", ""])[2])
-    if data.get("queue") == entries and data.get("unknownRelease") == unknown:
+    # 発売日なし新規登録（storeNewUnknown）: 発売日が登録された／実績が出た
+    # タイトルは通常表示（発売予定・新着実績等）へ移るのでここから外す。
+    store_new_unknown = []
+    for e in data.get("storeNewUnknown") or []:
+        pid = e.get("pid") if isinstance(e, dict) else e
+        if not pid:
+            continue
+        if (meta.get(pid) or ["", "", ""])[2]:
+            continue
+        cur = master.get(pid)
+        if cur and isinstance(cur.get("list"), list) and cur["list"]:
+            continue
+        store_new_unknown.append(
+            {"pid": pid, "fs": e.get("fs") or ""} if isinstance(e, dict)
+            else {"pid": pid, "fs": ""})
+    if (data.get("queue") == entries and data.get("unknownRelease") == unknown
+            and data.get("storeNewUnknown") == store_new_unknown):
         return False
     data["queue"] = entries
     data["unknownRelease"] = unknown
+    data["storeNewUnknown"] = store_new_unknown
     tmp = META + ".tmp"
     with open(tmp, "w") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
     os.replace(tmp, META)
     print("queue meta written:", len(entries), "queue /",
-          len(unknown), "unknownRelease", flush=True)
+          len(unknown), "unknownRelease /",
+          len(store_new_unknown), "storeNewUnknown", flush=True)
     return True
 
 
@@ -530,12 +586,20 @@ async def main():
                     help="先行検知で1回に試行する候補上限（既定10、0で無制限に全件試行）")
     ap.add_argument("--prerelease-interval", type=float, default=2.0,
                     help="先行検知の候補試行間隔（秒、既定2.0）")
+    ap.add_argument("--classify-new-catalog",
+                    help="新規カタログ [{pid,release,n}] JSONを分類して終了"
+                         "（backfillは新着記録禁止）")
     args = ap.parse_args()
     if args.prerelease_max < 0:
         ap.error("--prerelease-max は0以上（0=無制限）")
     if args.prerelease_interval < 0:
         ap.error("--prerelease-interval は0以上")
     today = datetime.date.today().isoformat()
+    if args.classify_new_catalog:
+        newcomers = json.load(open(args.classify_new_catalog))
+        print(json.dumps(classify_catalog_newcomers(newcomers, today),
+                         ensure_ascii=False, indent=1))
+        return 0
 
     master = json.load(open(MASTER))
     # 現行機 titleId -> pid一覧
