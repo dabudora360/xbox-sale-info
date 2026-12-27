@@ -1301,12 +1301,25 @@ function ensureBatch20261227(html) {
   return out;
 }
 
+// 2026-12-27孝太指示（スクショ）: 「トップページ」ボタン方式へ変更。
+// - セールチェックタブは従来通りセール一覧表示（トップへ行かない）
+// - トップへは ach-check.js が「メニューを閉じる」の左に置くボタンから
+// - 初回表示はセールトップのまま（state.saleTop 初期値 true を維持）
+function ensureTopPageButton(html) {
+  let out = html;
+  out = out.replace(
+    `document.getElementById("modeSale").addEventListener("click", function () { syncTabHash("sale"); markTab("sale"); if (state.mode !== "sale" || document.body.classList.contains("mode-ach")) setMode("sale"); else { state.saleTop = true; render(); } });`,
+    `document.getElementById("modeSale").addEventListener("click", function () { syncTabHash("sale"); markTab("sale"); state.saleTop = false; if (state.mode !== "sale" || document.body.classList.contains("mode-ach")) setMode("sale"); else render(); });`);
+  out = out.replace(`        if (m === "sale") state.saleTop = true;\n`, ``);
+  return out;
+}
+
 async function main() {
   ensureTabShells();
-  let html = ensureBatch20261227(ensureTabRouting(ensureSeoHead(readFileSync(INDEX, 'utf8'))));
+  let html = ensureTopPageButton(ensureBatch20261227(ensureTabRouting(ensureSeoHead(readFileSync(INDEX, 'utf8')))));
   // XBOX実績チェックタブ（2026-12-17前倒し公開）
-  if (!html.includes('ach-check.js')) html = html.replace('</body>', '<script src="/xbox-sale-info/ach-check.js?v=20261227b"></script>\n  </body>');
-  html = html.replace(/src="(?:\.\/|\/xbox-sale-info\/)?ach-check\.js\?v=[0-9a-zA-Z]+"/, 'src="/xbox-sale-info/ach-check.js?v=20261227b"');
+  if (!html.includes('ach-check.js')) html = html.replace('</body>', '<script src="/xbox-sale-info/ach-check.js?v=20261227c"></script>\n  </body>');
+  html = html.replace(/src="(?:\.\/|\/xbox-sale-info\/)?ach-check\.js\?v=[0-9a-zA-Z]+"/, 'src="/xbox-sale-info/ach-check.js?v=20261227c"');
   const itemsSpan = extractArray(html, 'var ITEMS =');
   const oldItems = JSON.parse(itemsSpan.text);
   let oldUsItems = [];
