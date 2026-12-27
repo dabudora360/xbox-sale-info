@@ -48,6 +48,15 @@ API負荷: 1 titleId = JP 1コール（変化時のみ EN 追加1コール）。
     storeNewUnknown へ {pid, fs:検知日} を追加し、ストア新着に発売日不明で出す
     （BioShockリメイク型）。発売日登録・実績出現で自動的に外れる。
   - upcoming/new（発売予定・直近発売）: 実績があれば newTitles 候補。
+発売日なし新規登録の自動検知（2026-12-27孝太指示「もう起きないように」）:
+  定例実行の前段で catalog_newcomer_scan が毎回走る。候補源は
+  DynamicChannel.newgames（JP/US）と Google News RSS の Xbox Wire wishlist
+  発表記事→ストア検索。master未収録＋titleIdあり＋購入/予約不可＋発売日が
+  未定/未来/直近45日以内＋実績0件なら、空リストで master へ登録し
+  ach-meta.json の storeNewUnknown へ自動追加する（手動登録不要）。
+  実績あり・発売日が古い・購入可能な旧作は backfill として登録も新着記録も
+  せず、hidden_files/ach-recheck/catalog-seen.json に記録して再試行しない。
+  --catalog-only でこの検知だけ、--no-catalog-scan で無効化（検証用）。
 
 トークンコスト: スクリプト実行のみでほぼゼロ。変化があった日だけ
   公開作業（ブラウザアップロード）にエージェントが関与する。
@@ -347,8 +356,15 @@ def update_meta(pid, store):
     return True
 
 
-def classify_catalog_newcomer(release, n, today):
-    """新規カタログ登録タイトルの分類。backfill は新着記録禁止。"""
+def classify_catalog_newcomer(release, n, today, purchasable=True):
+    """新規カタログ登録タイトルの分類。backfill は新着記録禁止。
+
+    purchasable=False（購入・予約アクションも価格も無い＝ウィッシュリスト
+    のみ）は発売日未定の新規登録。DisplayCatalog の OriginalReleaseDate が
+    発表日（直近の過去日）になっている型（2026-12-27 The Simpsons: Hit & Run
+    漏れ）も、実績0件なら store-new-unknown とする。発売日が古い／購入可能
+    ／実績が既にあるものは旧作バックフィルとして新着扱いしない。
+    """
     release = (release or "")[:10]
     if release and release[:4] >= "2100":
         release = ""
@@ -360,18 +376,346 @@ def classify_catalog_newcomer(release, n, today):
                    - datetime.date.fromisoformat(release)).days
         except ValueError:
             return "backfill"
+        if age > 45:
+            return "backfill"
+        if not purchasable:
+            return "store-new-unknown"
         return "new" if age <= 30 else "backfill"
-    # 発売日なし: 実績が既にある＝旧作の未収録分（バックフィル）。
-    # 実績0件＝発売日未定の新規登録（ウィッシュリストのみ等）。
+    # 発売日なし＋購入不可＝発売日未定の新規登録（ウィッシュリストのみ。
+    # 実績リストが先行公開されていても旧作ではない）。
+    # 発売日なし＋購入可能＋実績あり＝旧作の未収録分（バックフィル）。
+    if not purchasable:
+        return "store-new-unknown"
     return "store-new-unknown" if not n else "backfill"
 
 
 def classify_catalog_newcomers(newcomers, today):
     out = {"backfill": [], "store-new-unknown": [], "upcoming": [], "new": []}
     for e in newcomers:
-        kind = classify_catalog_newcomer(e.get("release"), e.get("n") or 0, today)
+        kind = classify_catalog_newcomer(
+            e.get("release"), e.get("n") or 0, today,
+            purchasable=e.get("purchasable", True))
         out[kind].append(e.get("pid"))
     return out
+
+
+# --- 発売日なし新規登録の自動検知（2026-12-27孝太指示「もう起きないように」） ---
+# BioShockリメイク（発売日9998）／The Simpsons: Hit & Run（発表日が発売日に
+# 入り、ブラウズ・newgames 両チャンネルに載らないウィッシュリストのみ）が
+# ストア新着から漏れた再発防止。定例 ach-recheck の前段で毎回走らせ、
+# 手動登録に頼らず storeNewUnknown へ自動登録する。候補源:
+#   1. DynamicChannel.newgames（JP/US）: 発売日9998の本体が載る
+#   2. Google News RSS の Xbox Wire wishlist 発表記事 → ストア検索で解決
+#      （ブラウズに載らない型はこちらで拾う）
+# 登録ゲート（旧作バックフィル誤登録防止）: master未収録＋titleIdあり＋
+# titleId未収録＋購入/予約不可（価格なし）＋発売日が未定/未来/直近45日以内。
+# 実績が既にある・発売日が古い・購入可能なものは backfill として登録せず、
+# seen ファイルに記録して再試行しない。
+
+CATALOG_SEEN = os.path.join(STATE_DIR, "catalog-seen.json")
+
+
+def _http_post_json(url, body, headers):
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", **headers})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8", "ignore"))
+
+
+def _channel_ids(locale, market, channel_id, max_pages=60):
+    key = channel_id.upper()
+    ids, ct = [], None
+    for _ in range(max_pages):
+        try:
+            data = _http_post_json(
+                f"https://emerald.xboxservices.com/xboxcomfd/browse?locale={locale}",
+                {"ChannelId": channel_id, "Filters": None,
+                 "ReturnFilters": False,
+                 "ChannelKeyToBeUsedInResponse": key, "EncodedCT": ct},
+                {"Accept": "application/json", "X-MS-API-Version": "1.1",
+                 "MS-CV": "q8vT2kLm9xR4sN6p.0",
+                 "x-xbl-client-name": "xbox.com",
+                 "x-xbl-client-type": "web",
+                 "X-XBL-Contract-Version": "3", "x-xbl-market": market,
+                 "Origin": "https://www.xbox.com",
+                 "Referer": f"https://www.xbox.com/{locale}/games/browse",
+                 "User-Agent": "Mozilla/5.0"})
+        except Exception as e:  # noqa: BLE001
+            print("catalog channel failed", channel_id, locale,
+                  type(e).__name__, flush=True)
+            break
+        ch = (data.get("channels") or {}).get(key)
+        if not ch:
+            break
+        ids.extend(str(p.get("productId") or "").upper()
+                   for p in ch.get("products") or [])
+        ct = ch.get("encodedCT")
+        if not ct:
+            break
+        try:
+            import base64
+            dec = json.loads(base64.b64decode(ct).decode())
+        except Exception:  # noqa: BLE001
+            break
+        if not dec.get("HasMore"):
+            break
+    return [i for i in dict.fromkeys(ids) if i]
+
+
+def _wishlist_headlines():
+    """Xbox Wire 等の wishlist 発表記事見出し（Google News RSS経由）。"""
+    out = []
+    for q in ("site:news.xbox.com wishlist",
+              'Xbox "wishlist now" announced'):
+        url = ("https://news.google.com/rss/search?q="
+               + urllib.parse.quote(q) + "&hl=en-US&gl=US&ceid=US:en")
+        try:
+            rss = http_get(url)
+        except Exception as e:  # noqa: BLE001
+            print("catalog rss failed", type(e).__name__, flush=True)
+            continue
+        for item in re.findall(r"<item>([\s\S]*?)</item>", rss):
+            m = re.search(r"<title>([\s\S]*?)</title>", item)
+            if not m:
+                continue
+            title = html_mod.unescape(
+                re.sub(r"<[^>]+>", "", m.group(1))).strip()
+            title = re.sub(r"\s+-\s+[^-]+$", "", title)
+            if title and title not in out:
+                out.append(title)
+        time.sleep(2)
+    return out[:25]
+
+
+def _catalog_detail(prod):
+    info = _catalog_info(prod)
+    actions, prices = set(), []
+    for sku in prod.get("DisplaySkuAvailabilities") or []:
+        for a in sku.get("Availabilities") or []:
+            actions.update(a.get("Actions") or [])
+            price = ((a.get("OrderManagementData") or {}).get("Price")
+                     or {}).get("ListPrice")
+            if price is not None:
+                prices.append(price)
+    info["purchasable"] = bool(
+        actions & {"Purchase", "PreOrder"} and any(p > 0 for p in prices))
+    return info
+
+
+def _merge_catalog(cur, info, market):
+    """JP/US の DisplayCatalog 情報を統合。発売日は空でない方を優先
+    （JP発売日なし・US発売予定の型を backfill と誤判定しない）。"""
+    for k, v in info.items():
+        if k == "purchasable":
+            cur[k] = bool(cur.get(k) or v)
+        elif k == "release":
+            if v and (not cur.get(k) or v > cur[k]):
+                cur[k] = v
+        elif market == "JP" and v:
+            cur[k] = v
+        else:
+            cur.setdefault(k, v)
+    if market == "US":
+        cur["enTitle"] = info["title"]
+    if market == "JP":
+        cur["jpRelease"] = info.get("release") or ""
+        cur["jpPurchasable"] = bool(info.get("purchasable"))
+    return cur
+
+
+def _register_store_new_unknown(pid, store, today, dry_run):
+    """ach-meta.json の meta＋storeNewUnknown へ自動登録（発売日は空欄）。"""
+    if dry_run or not os.path.exists(META):
+        return
+    try:
+        data = json.load(open(META))
+    except Exception:  # noqa: BLE001
+        return
+    data.setdefault("meta", {})[pid] = [
+        store.get("publisher") or "", store.get("developer") or "", ""]
+    snu = data.get("storeNewUnknown") or []
+    if pid not in [e.get("pid") if isinstance(e, dict) else e for e in snu]:
+        snu.append({"pid": pid, "fs": today})
+    data["storeNewUnknown"] = snu
+    tmp = META + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, META)
+
+
+async def catalog_newcomer_scan(client, url, sem, master, today, dry_run):
+    """発売日なし新規登録を自動検知して master＋storeNewUnknown へ登録。
+
+    戻り値: (追加pid一覧, newRecords, 分類ログdict)
+    """
+    seen = {}
+    if os.path.exists(CATALOG_SEEN):
+        try:
+            seen = json.load(open(CATALOG_SEEN))
+        except Exception:  # noqa: BLE001
+            seen = {}
+    known_tids = {str(e["tid"]) for e in master.values() if e.get("tid")}
+    candidate_pids = []
+    channel_pids = set()
+    for locale, market in (("ja-JP", "JP"), ("en-US", "US")):
+        got = _channel_ids(locale, market, "DynamicChannel.newgames")
+        channel_pids.update(got)
+        candidate_pids.extend(got)
+    # wishlist発表記事 → ストア検索（見出し語とタイトル語の重なりで絞る）
+    headline_pids = {}
+    for headline in _wishlist_headlines():
+        for pid in _store_search_pids(headline):
+            headline_pids.setdefault(pid, headline)
+        time.sleep(0.5)
+    candidate_pids.extend(headline_pids)
+    # master収録済みでも titleId未解決（バンドル型pid等）の候補は、
+    # 購入不可＋発売日未定なら storeNewUnknown へ登録してストア新着に出す
+    # （The Simpsons: Hit & Run 型。本体pidが別に判明したらそちらが通常表示）。
+    unresolved = [p for p in dict.fromkeys(candidate_pids)
+                  if p in master and not master[p].get("tid")
+                  and p not in seen]
+    todo = [p for p in dict.fromkeys(candidate_pids)
+            if p not in master and p not in seen]
+    log = {"candidates": len(todo) + len(unresolved), "registered": [],
+           "backfill": [], "skipped": []}
+    if unresolved:
+        ucatalog = {}
+        for market, lang in (("JP", "ja-JP"), ("US", "en-US")):
+            for pid, prod in _display_catalog(unresolved, market,
+                                              lang).items():
+                info = _catalog_detail(prod)
+                cur = ucatalog.setdefault(pid, {"pid": pid})
+                _merge_catalog(cur, info, market)
+        for pid in unresolved:
+            store = ucatalog.get(pid)
+            if not store:
+                continue
+            if re.search(r"friend pass|フレンドパス|trial version|demo$", store.get("title") or "", re.I):
+                continue
+            kind = classify_catalog_newcomer(
+                store.get("release"), 0, today,
+                purchasable=store.get("purchasable", True))
+            if kind != "store-new-unknown":
+                continue
+            print("catalog newcomer store-new-unknown (unresolved pid)",
+                  pid, store.get("title"), flush=True)
+            if not dry_run:
+                _register_store_new_unknown(pid, store, today, dry_run)
+            seen[pid] = {"date": today, "kind": kind,
+                         "title": store.get("title")}
+            log["registered"].append(pid)
+    if not todo:
+        if not dry_run and log["registered"]:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            with open(CATALOG_SEEN, "w") as f:
+                json.dump(seen, f, ensure_ascii=False, indent=1)
+        print("catalog newcomer scan:", log["candidates"], "candidates /",
+              len(log["registered"]), "registered", flush=True)
+        return list(log["registered"]), [], log
+    catalog = {}
+    for market, lang in (("JP", "ja-JP"), ("US", "en-US")):
+        for pid, prod in _display_catalog(todo, market, lang).items():
+            info = _catalog_detail(prod)
+            cur = catalog.setdefault(pid, {"pid": pid})
+            _merge_catalog(cur, info, market)
+    added, new_records = list(log["registered"]), []
+    for pid in todo:
+        store = catalog.get(pid)
+        if not store or not store.get("tid"):
+            # エディション/バンドル/DLC（titleIdなし）は対象外
+            seen[pid] = {"date": today, "kind": "no-titleid"}
+            log["skipped"].append(pid)
+            continue
+        if str(store["tid"]) in known_tids:
+            seen[pid] = {"date": today, "kind": "known-titleid"}
+            log["skipped"].append(pid)
+            continue
+        headline = headline_pids.get(pid) if pid not in channel_pids else None
+        if headline:
+            words = set(norm_title(store.get("enTitle")
+                                     or store.get("title")).split())
+            if words and not words & set(norm_title(headline).split()):
+                seen[pid] = {"date": today, "kind": "headline-mismatch"}
+                log["skipped"].append(pid)
+                continue
+        try:
+            lst = await fetch_list(client, url, store["tid"], sem)
+        except Exception as e:  # noqa: BLE001
+            if "429" in str(e):
+                raise
+            print("catalog newcomer fetch failed", pid,
+                  type(e).__name__, flush=True)
+            continue  # seenに入れず翌日再試行
+        # JP発売日なし＋JP購入不可は、USで予約購入できても発売日不明扱い
+        eff_release = store.get("jpRelease")
+        if eff_release is None:
+            eff_release = store.get("release")
+        elif not eff_release and (store.get("release") or "") > today:
+            eff_release = store.get("release")
+        eff_purchasable = store.get("jpPurchasable",
+                                    store.get("purchasable", True))
+        if pid not in channel_pids and not eff_release:
+            # 見出し検索経由のみ: US発売日が古い旧作（JP未発売含む）を弾く。
+            # newgamesチャンネル経由は新作キュレーションなので対象外。
+            us_rel = store.get("release") or ""
+            if us_rel and us_rel <= today:
+                try:
+                    age = (datetime.date.fromisoformat(today)
+                           - datetime.date.fromisoformat(us_rel)).days
+                except ValueError:
+                    age = 9999
+                if age > 45:
+                    seen[pid] = {"date": today, "kind": "backfill",
+                                 "title": store.get("title")}
+                    log["backfill"].append(pid)
+                    continue
+        kind = classify_catalog_newcomer(
+            eff_release, len(lst), today, purchasable=eff_purchasable)
+        if kind == "backfill":
+            seen[pid] = {"date": today, "kind": "backfill",
+                         "title": store.get("title")}
+            log["backfill"].append(pid)
+            continue
+        if kind == "new" and not lst:
+            # 直近発売でも実績0件は登録しない（実績が出たら翌日以降に拾う。
+            # 見出し検索経由の無関係な直近タイトルを混ぜないためのゲート）
+            log["skipped"].append(pid)
+            continue
+        print("catalog newcomer", kind, pid, store.get("title"),
+              store.get("release") or "発売日なし", f"ach={len(lst)}",
+              flush=True)
+        if not dry_run:
+            master[pid] = {"tid": store["tid"], "list": lst,
+                           "title": store.get("title") or pid,
+                           "enTitle": store.get("enTitle") or "",
+                           "img": store.get("img") or "",
+                           "platform": "current", "fs": today,
+                           "prerelease": True}
+            if kind == "store-new-unknown":
+                _register_store_new_unknown(pid, store, today, dry_run)
+            else:
+                update_meta(pid, store)
+            if lst:
+                en_lst = await fetch_list(client, url, store["tid"], sem,
+                                          lang="en-US")
+                en_pairs = [[a[0], a[2]] for a in en_lst]
+                if en_pairs != [[a[0], a[2]] for a in lst]:
+                    master[pid]["en"] = en_pairs
+                new_records.append({"pid": pid, "date": today})
+        seen[pid] = {"date": today, "kind": kind,
+                     "title": store.get("title")}
+        known_tids.add(str(store["tid"]))
+        added.append(pid)
+        log["registered"].append(pid)
+    if not dry_run:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(CATALOG_SEEN, "w") as f:
+            json.dump(seen, f, ensure_ascii=False, indent=1)
+    print("catalog newcomer scan:", log["candidates"], "candidates /",
+          len(log["registered"]), "registered /",
+          len(log["backfill"]), "backfill", flush=True)
+    return added, new_records, log
 
 
 def write_queue_meta(queue, master, today):
@@ -415,17 +759,15 @@ def write_queue_meta(queue, master, today):
     unknown = sorted(
         pid for pid, e in master.items()
         if e.get("prerelease") and not (meta.get(pid) or ["", "", ""])[2])
-    # 発売日なし新規登録（storeNewUnknown）: 発売日が登録された／実績が出た
-    # タイトルは通常表示（発売予定・新着実績等）へ移るのでここから外す。
+    # 発売日なし新規登録（storeNewUnknown）: 発売日が登録されたタイトルは
+    # 通常表示（発売予定・新発売等）へ移るのでここから外す。実績リストが
+    # 先行公開されていても、発売日未定の間は発売日不明表示を維持する。
     store_new_unknown = []
     for e in data.get("storeNewUnknown") or []:
         pid = e.get("pid") if isinstance(e, dict) else e
         if not pid:
             continue
         if (meta.get(pid) or ["", "", ""])[2]:
-            continue
-        cur = master.get(pid)
-        if cur and isinstance(cur.get("list"), list) and cur["list"]:
             continue
         store_new_unknown.append(
             {"pid": pid, "fs": e.get("fs") or ""} if isinstance(e, dict)
@@ -578,6 +920,10 @@ async def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-prerelease", action="store_true",
                     help="発売前タイトル先行検知を行わない")
+    ap.add_argument("--no-catalog-scan", action="store_true",
+                    help="発売日なし新規登録の自動検知を行わない")
+    ap.add_argument("--catalog-only", action="store_true",
+                    help="発売日なし新規登録の自動検知だけ実行（検証用）")
     ap.add_argument("--prerelease-only", action="store_true",
                     help="先行検知だけ実行（検証用）")
     ap.add_argument("--prerelease-seed",
@@ -640,6 +986,7 @@ async def main():
 
     changed_pids, added_records, new_records, addon_updates = [], [], [], {}
     prerelease_added, merged_pids, queue = [], [], {}
+    catalog_added, catalog_log = [], {}
     checked = 0
     stopped = None
     async with SignedSession() as session:
@@ -660,8 +1007,21 @@ async def main():
         if merged_pids:
             print("prerelease merged into store pids:", merged_pids, flush=True)
             changed_pids.extend(merged_pids)
+        # 発売日なし新規登録の自動検知（storeNewUnknownへ自動登録）
+        if not args.no_catalog_scan:
+            try:
+                catalog_added, cat_new, catalog_log = \
+                    await catalog_newcomer_scan(
+                        client, url, sem, master, today, args.dry_run)
+                changed_pids.extend(catalog_added)
+                new_records.extend(cat_new)
+            except Exception as e:  # noqa: BLE001
+                if "429" in str(e):
+                    raise
+                print("catalog newcomer scan failed",
+                      type(e).__name__, str(e)[:120], flush=True)
         # 発売前タイトルの実績リスト先行公開検知（既定1日最大10候補、0で無制限）
-        if not args.no_prerelease:
+        if not args.no_prerelease and not args.catalog_only:
             prerelease_added, pre_new, queue = await prerelease_scan(
                 client, url, sem, master, today, args.dry_run,
                 seed=args.prerelease_seed,
@@ -669,7 +1029,7 @@ async def main():
                 interval=args.prerelease_interval)
             changed_pids.extend(prerelease_added)
             new_records.extend(pre_new)
-        if args.prerelease_only:
+        if args.prerelease_only or args.catalog_only:
             targets = []
 
         async def worker(tid):
@@ -744,6 +1104,8 @@ async def main():
                        "changedPids": changed_pids, "addedRecords": added_records,
                        "newRecords": new_records, "addonUpdates": addon_updates,
                        "prereleaseAdded": prerelease_added,
+                       "catalogAdded": catalog_added,
+                       "catalogLog": catalog_log,
                        "mergedPids": merged_pids,
                        "prereleaseQueue": queue},
                       f, ensure_ascii=False, indent=1)
